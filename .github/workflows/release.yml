@@ -38,6 +38,12 @@ jobs:
           - release_env: lilygo_pro-gh_release
             rc_env: lilygo_pro-gh_release_rc
             device: lilygo-pro
+          - release_env: metalio_eink4-gh_release
+            rc_env: metalio_eink4-gh_release_rc
+            device: metalio_eink4
+          - release_env: eego_a4-gh_release
+            rc_env: eego_a4-gh_release_rc
+            device: eego_a4
     steps:
       - uses: actions/checkout@v6
         with:
@@ -133,7 +139,7 @@ jobs:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           version="${RELEASE_TAG#v}"
-          for device in x3-x4 sticky x4pro x4c papermono lilygo lilygo-pro; do
+          for device in x3-x4 sticky x4pro x4c papermono metalio_eink4 eego_a4 lilygo lilygo-pro; do
             test -f "dist/crosspoint-${version}-${device}.bin"
           done
           test "$(find dist -maxdepth 1 -type f -name 'crosspoint-*.bin' | wc -l)" -eq 7

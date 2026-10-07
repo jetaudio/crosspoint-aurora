@@ -55,13 +55,6 @@ void HalStorage::prepareForDeepSleep() {
   SDCard.shutdown();
 }
 
-// SDMMC exposes its block device directly; an SPI card does too once SdFat is
-// built with USE_BLOCK_DEVICE_INTERFACE, which SDCardManager's build hook turns
-// on for every FREEINK_CAP_USB_MSC build.
-#if FREEINK_CAP_USB_MSC && !FREEINK_SD_SDMMC && !USE_BLOCK_DEVICE_INTERFACE
-#error "USB Drive needs an SDMMC card or SdFat's USE_BLOCK_DEVICE_INTERFACE"
-#endif
-
 bool HalStorage::beginUsbDrive() {
 #if FREEINK_CAP_USB_MSC
   StorageLock lock;

@@ -134,6 +134,10 @@ void HalGPIO::update() {
   activeTouch = pendingTouch;
   pendingTouch = InjectTouch::None;
 
+  const uint8_t pageButtons = inputMgr.capacitivePageButtonMask();
+  capacitivePagePressed = (pageButtons & ~previousCapacitivePageButtons) != 0;
+  previousCapacitivePageButtons = pageButtons;
+
   // Track the CHARGING state, not the raw detect pin: boards with no usbDetect
   // GPIO would otherwise never report an edge, and main.cpp uses this edge to
   // repaint the battery icon when the cable goes in or out.
@@ -175,6 +179,10 @@ bool HalGPIO::wasUsbStateChanged() const { return usbStateChanged; }
 bool HalGPIO::isPressed(uint8_t buttonIndex) const {
   if (masked(buttonIndex)) return false;
   return inputMgr.isPressed(buttonIndex) || (injectActive && injectedButton == buttonIndex);
+}
+
+void HalGPIO::prepareForDeepSleep() {
+  if (!inputMgr.prepareForDeepSleep()) LOG_ERR("GPIO", "Failed to put touch controller to sleep");
 }
 
 bool HalGPIO::wasPressed(uint8_t buttonIndex) const {

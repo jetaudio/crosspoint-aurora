@@ -13,6 +13,7 @@
 #include <cctype>
 #include <string_view>
 
+#include "HapticFeedback.h"
 #include "MappedInputManager.h"
 #include "activities/ActivityManager.h"
 
