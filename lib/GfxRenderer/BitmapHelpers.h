@@ -15,6 +15,13 @@ uint8_t quantizeSimple(int gray);
 uint8_t quantize1bit(int gray, int x, int y);
 int adjustPixel(int gray);
 
+// Dark-grey panel tone (T5S3 ED047TC2): its two grey levels land far below the linear thirds on the
+// glass -- measured ~1% and ~24% of white -- so linear dithering renders images near-black. When on,
+// the linear-threshold Atkinson path dithers against those measured levels and lifts midtones first.
+void setDarkGrayPanelTone(bool on);
+bool darkGrayPanelTone();
+uint8_t darkGrayPanelLift(uint8_t gray);
+
 struct GrayPlanePixel {
   bool write;
   bool black;
@@ -127,7 +134,8 @@ class Atkinson1BitDitherer {
 // Less error buildup = fewer artifacts than Floyd-Steinberg
 class AtkinsonDitherer {
  public:
-  explicit AtkinsonDitherer(int width, bool originalThresholds = false) : originalThresholds(originalThresholds) {
+  explicit AtkinsonDitherer(int width, bool originalThresholds = false)
+      : originalThresholds(originalThresholds), darkGrayTone(originalThresholds && darkGrayPanelTone()) {
     if (width <= 0) return;
     const size_t candidateRowSize = static_cast<size_t>(width) + 4;
     if (candidateRowSize > SIZE_MAX / (3 * sizeof(int16_t))) return;
@@ -149,6 +157,7 @@ class AtkinsonDitherer {
   AtkinsonDitherer& operator=(const AtkinsonDitherer& other) = delete;
 
   uint8_t processPixel(int gray, int x) {
+    if (darkGrayTone) gray = darkGrayPanelLift(static_cast<uint8_t>(gray < 0 ? 0 : gray > 255 ? 255 : gray));
     // Add accumulated error
     int adjusted = gray + (isValid() ? errorRow0[x + 2] : 0);
     if (adjusted < 0) adjusted = 0;
@@ -157,7 +166,22 @@ class AtkinsonDitherer {
     // Quantize to 4 levels
     uint8_t quantized;
     int quantizedValue;
-    if (originalThresholds) {
+    if (darkGrayTone) {
+      // Levels as measured on the glass; dark grey is optically ~black, so it is rarely picked.
+      if (adjusted < 2) {
+        quantized = 0;
+        quantizedValue = 0;
+      } else if (adjusted < 33) {
+        quantized = 1;
+        quantizedValue = 3;
+      } else if (adjusted < 159) {
+        quantized = 2;
+        quantizedValue = 62;
+      } else {
+        quantized = 3;
+        quantizedValue = 255;
+      }
+    } else if (originalThresholds) {
       if (adjusted < 43) {
         quantized = 0;
         quantizedValue = 0;
@@ -226,6 +250,7 @@ class AtkinsonDitherer {
   int16_t* errorRow1 = nullptr;
   int16_t* errorRow2 = nullptr;
   const bool originalThresholds;
+  const bool darkGrayTone;
 };
 
 // Floyd-Steinberg error diffusion dithering with serpentine scanning

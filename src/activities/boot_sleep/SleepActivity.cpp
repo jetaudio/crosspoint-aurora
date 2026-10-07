@@ -491,9 +491,9 @@ bool drawSleepPopupPreservingFrame(GfxRenderer& renderer, const char* text) {
   return true;
 }
 
-// Linear 0/85/170/255 dither levels where the panel shows evenly spaced greys: SSD absolute images, and
-// single-push panels (T5S3) whose grey columns land each level exactly. Other panels keep the legacy
-// tuning, which assumes the OEM nudge's dark midtones and washes these panels out.
+// The "original" dither path: linear 0/85/170/255 levels for SSD absolute images, and on single-push
+// panels (T5S3) the measured dark-grey tone set up in onEnter (see setDarkGrayPanelTone). Other panels
+// keep the legacy tuning for the OEM grey nudge.
 bool useOriginalThresholds(const GfxRenderer& renderer) {
   if (SETTINGS.sleepScreenCoverFilter != CrossPointSettings::SLEEP_SCREEN_COVER_FILTER::NO_FILTER) return false;
   if (renderer.supportsGrayFrame()) return true;
@@ -533,6 +533,8 @@ void SleepActivity::onEnter() {
   // per-render polarity resolution), so clear any inversion left over from a
   // night-mode reader render.
   display.setInverted(false);
+  // Single-push panels (T5S3) show their greys far darker than the linear thirds; dither covers for that.
+  setDarkGrayPanelTone(renderer.supportsGrayFrame());
 
   if (SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::TRANSPARENT_CUSTOM) {
     // Transparent mode retains the current framebuffer. Materialize any

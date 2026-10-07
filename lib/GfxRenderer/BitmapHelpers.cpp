@@ -1,9 +1,29 @@
 #include "BitmapHelpers.h"
 
+#include <cmath>
 #include <cstdint>
 #include <cstring>  // Added for memset
 
 #include "Bitmap.h"
+
+namespace {
+bool g_darkGrayPanelTone = false;
+uint8_t g_darkGrayLift[256];
+}  // namespace
+
+void setDarkGrayPanelTone(const bool on) {
+  if (on && !g_darkGrayPanelTone) {
+    // gamma 0.7: e-ink shows far less contrast than the screen the cover was made for.
+    for (int i = 0; i < 256; i++) {
+      g_darkGrayLift[i] = static_cast<uint8_t>(std::lround(255.0f * std::pow(i / 255.0f, 0.7f)));
+    }
+  }
+  g_darkGrayPanelTone = on;
+}
+
+bool darkGrayPanelTone() { return g_darkGrayPanelTone; }
+
+uint8_t darkGrayPanelLift(const uint8_t gray) { return g_darkGrayLift[gray]; }
 
 // Brightness/Contrast adjustments:
 constexpr bool USE_BRIGHTNESS = false;       // true: apply brightness/gamma adjustments
