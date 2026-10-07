@@ -491,6 +491,16 @@ bool drawSleepPopupPreservingFrame(GfxRenderer& renderer, const char* text) {
   return true;
 }
 
+// Linear 0/85/170/255 dither levels where the panel shows evenly spaced greys: SSD absolute images, and
+// single-push panels (T5S3) whose grey columns land each level exactly. Other panels keep the legacy
+// tuning, which assumes the OEM nudge's dark midtones and washes these panels out.
+bool useOriginalThresholds(const GfxRenderer& renderer) {
+  if (SETTINGS.sleepScreenCoverFilter != CrossPointSettings::SLEEP_SCREEN_COVER_FILTER::NO_FILTER) return false;
+  if (renderer.supportsGrayFrame()) return true;
+  return renderer.grayscaleCapabilities(sleepGrayscaleMode(renderer)).supported() &&
+         display.getController() == HalDisplay::Controller::SSD1677;
+}
+
 void releaseSdFontCachesForDecode(const GfxRenderer& renderer) {
   if (auto* fcm = renderer.getFontCacheManager()) {
     LOG_DBG("SLP", "Free heap before SD font cache release: %d bytes", ESP.getFreeHeap());
@@ -549,6 +559,12 @@ void SleepActivity::onEnter() {
     GUI.drawPopup(renderer, enteringText());
   }
 
+  // A device held upside down (portrait 180°) sleeps upside down too; the other orientations keep
+  // their usual sleep layout.
+  if (SETTINGS.orientation == CrossPointSettings::ORIENTATION::INVERTED) {
+    renderer.setOrientation(GfxRenderer::Orientation::PortraitInverted);
+  }
+
   switch (SETTINGS.sleepScreen) {
     case (CrossPointSettings::SLEEP_SCREEN_MODE::BLANK):
       return renderBlankSleepScreen();
@@ -573,10 +589,7 @@ void SleepActivity::renderCustomSleepScreen() const {
   // This takes priority over the /sleep folder.
   HalFile file;
   if (Storage.openFileForRead("SLP", "/sleep.bmp", file)) {
-    Bitmap bitmap(file, true,
-                  renderer.grayscaleCapabilities(sleepGrayscaleMode(renderer)).supported() &&
-                      display.getController() == HalDisplay::Controller::SSD1677 &&
-                      SETTINGS.sleepScreenCoverFilter == CrossPointSettings::SLEEP_SCREEN_COVER_FILTER::NO_FILTER);
+    Bitmap bitmap(file, true, useOriginalThresholds(renderer));
     if (bitmap.parseHeaders() == BmpReaderError::Ok) {
       LOG_DBG("SLP", "Loading: /sleep.bmp");
       renderBitmapSleepScreen(bitmap);
@@ -596,10 +609,7 @@ void SleepActivity::renderCustomSleepScreen() const {
     if (Storage.openFileForRead("SLP", selectedPath, randFile)) {
       LOG_DBG("SLP", "Randomly loading: %s", selectedPath.c_str());
       delay(100);
-      Bitmap bitmap(randFile, true,
-                    renderer.grayscaleCapabilities(sleepGrayscaleMode(renderer)).supported() &&
-                        display.getController() == HalDisplay::Controller::SSD1677 &&
-                        SETTINGS.sleepScreenCoverFilter == CrossPointSettings::SLEEP_SCREEN_COVER_FILTER::NO_FILTER);
+      Bitmap bitmap(randFile, true, useOriginalThresholds(renderer));
       if (bitmap.parseHeaders() == BmpReaderError::Ok) {
         renderBitmapSleepScreen(bitmap);
         randFile.close();
@@ -616,9 +626,7 @@ void SleepActivity::renderCustomSleepScreen() const {
 // firmware's only clean refresh in normal operation is the single-pass 0xD7
 // sequence, used once for the sleep image. It never runs the multi-flash GC
 // waveform (0xF7) that FULL_REFRESH selects (#2471's blinking complaint).
-const char* SleepActivity::enteringText() const {
-  return powerOff ? tr(STR_POWERING_OFF) : tr(STR_ENTERING_SLEEP);
-}
+const char* SleepActivity::enteringText() const { return powerOff ? tr(STR_POWERING_OFF) : tr(STR_ENTERING_SLEEP); }
 
 void SleepActivity::renderDefaultSleepScreen() const {
   const auto pageWidth = renderer.getScreenWidth();
@@ -653,6 +661,32 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
   const bool hasGreyscale =
       bitmap.hasGreyscale() && (preserveBackground || SETTINGS.sleepScreenCoverFilter ==
                                                           CrossPointSettings::SLEEP_SCREEN_COVER_FILTER::NO_FILTER);
+
+  // Single-push panels (T5S3): one walk captures both gray planes and the image goes out as one
+  // clean-bank waveform, as the reader's text pages do. The staged base+overlay flow drives every grey
+  // to black first and rendered covers dark there.
+  if (hasGreyscale && !preserveBackground && renderer.supportsGrayFrame()) {
+    const int planeRows = renderer.getDisplayHeight();
+    const size_t planeBytes = static_cast<size_t>(renderer.getDisplayWidthBytes()) * planeRows;
+    auto lsb = makeUniqueNoThrow<uint8_t[]>(planeBytes);
+    auto msb = lsb ? makeUniqueNoThrow<uint8_t[]>(planeBytes) : nullptr;
+    if (msb) {
+      memset(lsb.get(), 0, planeBytes);
+      memset(msb.get(), 0, planeBytes);
+      renderer.beginGrayCapture(lsb.get(), msb.get());
+      const bool drawn = renderer.drawBitmap(bitmap, x, y, pageWidth, pageHeight, cropX, cropY);
+      renderer.endGrayCapture();
+      if (drawn) {
+        renderer.writeGrayscalePlaneStrip(true, lsb.get(), 0, planeRows);
+        renderer.writeGrayscalePlaneStrip(false, msb.get(), 0, planeRows);
+        renderer.displayGrayscaleFrame(HalDisplay::HALF_REFRESH);
+      } else {
+        renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+      }
+      return;
+    }
+    // Plane OOM: the staged flow below still shows the image.
+  }
 
   if (!renderer.drawBitmap(bitmap, x, y, pageWidth, pageHeight, cropX, cropY, preserveBackground)) {
     renderer.displayBuffer(HalDisplay::HALF_REFRESH);
@@ -810,11 +844,7 @@ void SleepActivity::renderCoverSleepScreen() const {
     return (this->*renderNoCoverSleepScreen)();
   }
 
-  // SSD absolute images use the new thresholds; other panels retain legacy tuning.
-  const bool originalThresholds =
-      renderer.grayscaleCapabilities(sleepGrayscaleMode(renderer)).supported() &&
-      display.getController() == HalDisplay::Controller::SSD1677 &&
-      SETTINGS.sleepScreenCoverFilter == CrossPointSettings::SLEEP_SCREEN_COVER_FILTER::NO_FILTER;
+  const bool originalThresholds = useOriginalThresholds(renderer);
   std::string coverBmpPath;
   bool cropped = SETTINGS.sleepScreenCoverMode == CrossPointSettings::SLEEP_SCREEN_COVER_MODE::CROP;
 

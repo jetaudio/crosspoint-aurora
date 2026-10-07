@@ -1656,6 +1656,8 @@ bool GfxRenderer::drawBitmap(const Bitmap& bitmap, const int x, const int y, con
 
       if (renderMode == BW && val < 3) {
         drawPixel(screenX, screenY);
+        // With gray capture armed the B/W walk also yields both gray planes (single-push panels).
+        if (val != 0) captureGray(screenX, screenY, val);
       } else if (renderMode == GRAYSCALE_LSB || renderMode == GRAYSCALE_MSB) {
         const auto pixel = grayPlanePixel(val, renderMode == GRAYSCALE_MSB, absoluteGrayPlanes);
         if (pixel.write) drawPixel(screenX, screenY, pixel.black);
@@ -2525,8 +2527,8 @@ void GfxRenderer::captureGray(const int x, const int y, const uint8_t bmpVal) co
   if (phyX < 0 || phyX >= panelWidth || phyY < 0 || phyY >= panelHeight) return;
   const uint32_t byteIndex = static_cast<uint32_t>(phyY) * panelWidthBytes + (phyX / 8);
   const uint8_t mask = static_cast<uint8_t>(0x80 >> (phyX % 8));
-  _grayCapMsb[byteIndex] |= mask;                     // any grey marks the MSB plane
-  if (bmpVal == 1) _grayCapLsb[byteIndex] |= mask;    // dark grey marks LSB too
+  _grayCapMsb[byteIndex] |= mask;                   // any grey marks the MSB plane
+  if (bmpVal == 1) _grayCapLsb[byteIndex] |= mask;  // dark grey marks LSB too
 }
 
 void GfxRenderer::writeGrayscalePlaneStrip(bool lsbPlane, const uint8_t* scratch, int yStart, int numRows) const {

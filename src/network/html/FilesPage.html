@@ -1785,6 +1785,7 @@
                 </button>
                 <button class="rotation-btn device-btn" data-value="X4" onclick="setDeviceTarget('X4')">X4</button>
                 <button class="rotation-btn device-btn" data-value="X3" onclick="setDeviceTarget('X3')">X3</button>
+                <button class="rotation-btn device-btn" data-value="lilygo_t5s3" onclick="setDeviceTarget('lilygo_t5s3')">T5S3</button>
               </div>
             </div>
           </div>
@@ -3439,6 +3440,8 @@ const WS_CHUNK_SIZE = 4096; // 4KB chunks - smaller for ESP32 stability
 const DEVICE_PROFILES = {
   X4: { width: 480, height: 800, label: 'X4' },
   X3: { width: 528, height: 792, label: 'X3' },
+  // LilyGo T5 S3 Pro / Pro Lite: 960x540 panel, reported by /api/status under its board name.
+  lilygo_t5s3: { width: 540, height: 960, label: 'T5S3' },
 };
 
 // Default conversion settings
@@ -3460,7 +3463,7 @@ const MIN_CROP_DIMENSION = 240;
 // Note: Overlap is now always centered distribution (min 5%)
 
 // Dynamic conversion settings (updated by UI)
-let DEVICE_TARGET = 'auto';      // 'auto' | 'X4' | 'X3'
+let DEVICE_TARGET = 'auto';      // 'auto' | any DEVICE_PROFILES key
 let DETECTED_DEVICE = null;      // populated from /api/status
 let ACTIVE_DEVICE = DEFAULT_DEVICE;
 let MAX_WIDTH = DEFAULT_MAX_WIDTH;
@@ -3507,7 +3510,7 @@ function applyUploadSettings(settings = {}) {
     document.getElementById('rememberUploadSettings').checked = !!settings.rememberSettings;
 
     setQualityPreset(Math.max(1, Math.min(95, parseInt(merged.quality, 10) || DEFAULT_JPEG_QUALITY)));
-    setDeviceTarget(['auto', 'X3', 'X4'].includes(merged.deviceTarget) ? merged.deviceTarget : 'auto');
+    setDeviceTarget(merged.deviceTarget === 'auto' || DEVICE_PROFILES[merged.deviceTarget] ? merged.deviceTarget : 'auto');
     setHandedness(merged.handedness === 'left' ? 'left' : 'right');
     setOverlap([5, 10, 15].includes(Number(merged.overlap)) ? Number(merged.overlap) : 5);
     toggleConvertOptions();
@@ -3569,7 +3572,7 @@ async function fetchVersion() {
     if (response.ok) {
       const data = await response.json();
       crosspointVersion = data.version || 'Unknown';
-      if (data.device === 'X3' || data.device === 'X4') {
+      if (DEVICE_PROFILES[data.device]) {
         DETECTED_DEVICE = data.device;
         applyDeviceTarget();
       }
@@ -3579,7 +3582,7 @@ async function fetchVersion() {
   }
 }
 
-// Resolve DEVICE_TARGET ('auto' | 'X4' | 'X3') to a concrete profile and update UI.
+// Resolve DEVICE_TARGET ('auto' | a DEVICE_PROFILES key) to a concrete profile and update UI.
 function applyDeviceTarget() {
   const resolved = DEVICE_TARGET === 'auto' ? (DETECTED_DEVICE || DEFAULT_DEVICE) : DEVICE_TARGET;
   const profile = DEVICE_PROFILES[resolved] || DEVICE_PROFILES[DEFAULT_DEVICE];
@@ -3596,7 +3599,7 @@ function applyDeviceTarget() {
   });
   const autoLabel = document.getElementById('deviceAutoLabel');
   if (autoLabel) {
-    autoLabel.textContent = DETECTED_DEVICE ? `Auto (${DETECTED_DEVICE})` : 'Auto';
+    autoLabel.textContent = DETECTED_DEVICE ? `Auto (${DEVICE_PROFILES[DETECTED_DEVICE].label})` : 'Auto';
   }
 
   // Recompute picker classification with new dimensions, then refresh grid.
