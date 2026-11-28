@@ -1,5 +1,6 @@
 #include "SettingsCategoryActivity.h"
 
+#include <esp_ota_ops.h>
 #include <BlePageTurner.h>
 #include <BoardConfig.h>
 #include <GfxRenderer.h>
@@ -243,7 +244,10 @@ std::vector<SettingInfo> collectSettings(const Category category) {
 #if FREEINK_CAP_USB_MSC
         out.push_back(SettingInfo::Action(StrId::STR_USB_DRIVE, SettingAction::UsbDrive));
 #endif
-      } else {
+      }
+      // A Picco still on the stock single-slot partition table has no inactive
+      // slot to write an update into; partitions_picco.csv adds one.
+      if (!BoardConfig::isPicco() || esp_ota_get_next_update_partition(nullptr) != nullptr) {
         out.push_back(SettingInfo::Action(StrId::STR_CHECK_UPDATES, SettingAction::CheckForUpdates));
         out.push_back(SettingInfo::Action(StrId::STR_SD_FIRMWARE_UPDATE, SettingAction::SdFirmwareUpdate));
       }
