@@ -20,6 +20,7 @@
 #include <esp_system.h>
 #include <sys/time.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstring>
 
@@ -77,17 +78,25 @@ RTC_NOINIT_ATTR uint32_t useWifiMs;
 RTC_NOINIT_ATTR uint32_t useFrontlightPctMs;
 RTC_NOINIT_ATTR uint32_t useRefreshes;
 RTC_NOINIT_ATTR uint32_t usePageTurns;
+RTC_NOINIT_ATTR uint32_t useFrontlightOnMs;
+// Percent at the start of the span; PCT_PENDING until the first reading taken
+// on battery (see Usage::startPct).
+constexpr uint8_t PCT_PENDING = 0xFF;
+RTC_NOINIT_ATTR uint8_t useStartPct;
 
 // RTC_NOINIT survives deep sleep but not a power cut (Power Off's ship mode, a
 // flat or unplugged pack), so the since-charge counters are also mirrored to the
 // card and restored from there when a cold boot finds RTC memory empty.
 constexpr const char* USAGE_PATH = "/.crosspoint/battery-usage.bin";
 constexpr uint32_t USAGE_FILE_MAGIC = 0x46535542u;  // 'BUSF'
-constexpr uint32_t USAGE_FILE_VERSION = 1;
+constexpr uint32_t USAGE_FILE_VERSION = 2;
 // The gauge reads ~1 mAh noisy and recalibrates after a pack is reconnected. A
 // reading this far ABOVE what was saved means the pack was charged (or swapped)
 // while the device was off, so the old span no longer describes this charge.
 constexpr uint16_t USAGE_RESTORE_CHARGE_TOLERANCE_MAH = 20;
+// Same test in percent for a board without a gauge. The voltage-derived
+// reading wanders a few percent with load and temperature.
+constexpr uint8_t USAGE_RESTORE_CHARGE_TOLERANCE_PCT = 5;
 // A gap longer than this between save and restore is treated as an RTC glitch.
 constexpr uint32_t USAGE_MAX_OFF_GAP_S = 60UL * 24UL * 60UL * 60UL;
 
@@ -106,6 +115,10 @@ struct UsageSnapshot {
   uint32_t frontlightPctMs;
   uint32_t refreshes;
   uint32_t pageTurns;
+  uint32_t frontlightOnMs;
+  uint8_t startPct;  // PCT_PENDING = not taken yet
+  uint8_t savedPct;  // percent at save time; PCT_PENDING = unread
+  uint8_t reserved[2];
   uint32_t checksum;  // over every byte before this field
 };
 
@@ -159,6 +172,32 @@ uint64_t wallUs() {
 // started yet.
 bool onExternalPower() { return gpio.isCharging() || gpio.isChargeComplete(); }
 
+// State of charge in percent: the gauge's own SOC where there is one, the
+// voltage-curve estimate on the Picco (no gauge on that board).
+bool readPercent(uint8_t& out) {
+#if FREEINK_DEVICE_PICCO
+  const auto status = powerManager.getPiccoBatteryStatus();
+  if (!status.percentageKnown) return false;
+  out = static_cast<uint8_t>(std::min<uint16_t>(status.percentage, 100));
+  return true;
+#else
+  uint16_t soc = 0;
+  if (!readGauge16(0x2C, soc) || soc > 100) return false;
+  out = static_cast<uint8_t>(soc);
+  return true;
+#endif
+}
+
+// Take the span's starting percent at the first reading on battery. Called on
+// the sample cadence, so it lands up to a minute after unplugging -- long
+// enough for the charge voltage to drop off, which a voltage-derived reading
+// needs (taken on the cable it starts several percent high).
+void settleStartPct() {
+  if (useMagic != BATTERY_USE_MAGIC || useStartPct != PCT_PENDING || onExternalPower()) return;
+  uint8_t pct = 0;
+  if (readPercent(pct)) useStartPct = pct;
+}
+
 // Start (or restart) the since-last-charge span at the gauge's current reading.
 void anchorUsage() {
   uint16_t remCap = 0;
@@ -174,6 +213,8 @@ void anchorUsage() {
   useFrontlightPctMs = 0;
   useRefreshes = 0;
   usePageTurns = 0;
+  useFrontlightOnMs = 0;
+  useStartPct = PCT_PENDING;
 }
 
 // Time-weighted accumulators. MUST be called every main-loop pass, not on the
@@ -207,6 +248,7 @@ void accumulate() {
   // scales with a setting rather than with being on: 1% and 100% differ by two
   // orders of magnitude, and "hours the light was on" cannot tell them apart.
   if (frontlightOn) useFrontlightPctMs += dt * Frontlight.brightness();
+  if (frontlightOn) useFrontlightOnMs += dt;
 }
 
 uint32_t snapshotChecksum(const UsageSnapshot& snap) {
@@ -240,6 +282,10 @@ void saveUsage() {
   snap.frontlightPctMs = useFrontlightPctMs;
   snap.refreshes = useRefreshes;
   snap.pageTurns = usePageTurns;
+  snap.frontlightOnMs = useFrontlightOnMs;
+  snap.startPct = useStartPct;
+  uint8_t pct = 0;
+  snap.savedPct = readPercent(pct) ? pct : PCT_PENDING;
   snap.checksum = snapshotChecksum(snap);
 
   HalFile file;
@@ -263,12 +309,23 @@ bool restoreUsage() {
     return false;
   }
 
+#if FREEINK_DEVICE_PICCO
+  // No gauge: the voltage-derived percentage is the only way to tell that the
+  // pack was charged while the device was off.
+  uint8_t pct = 0;
+  if (!readPercent(pct)) return false;
+  if (snap.savedPct != PCT_PENDING && pct > snap.savedPct + USAGE_RESTORE_CHARGE_TOLERANCE_PCT) {
+    LOG_DBG("BATTLOG", "Pack gained charge while off (%u -> %u%%); new span", snap.savedPct, pct);
+    return false;
+  }
+#else
   uint16_t remCap = 0;
   if (!readGauge16(0x10, remCap) || remCap == 0) return false;
   if (snap.savedRemCap != 0 && remCap > snap.savedRemCap + USAGE_RESTORE_CHARGE_TOLERANCE_MAH) {
     LOG_DBG("BATTLOG", "Pack gained charge while off (%u -> %u mAh); new span", snap.savedRemCap, remCap);
     return false;
   }
+#endif
 
   // The time spent switched off still belongs to the span. Only the RTC can
   // say how long that was; without it the gap is simply not counted.
@@ -290,6 +347,8 @@ bool restoreUsage() {
   useFrontlightPctMs = snap.frontlightPctMs;
   useRefreshes = snap.refreshes;
   usePageTurns = snap.pageTurns;
+  useFrontlightOnMs = snap.frontlightOnMs;
+  useStartPct = snap.startPct;
   LOG_INF("BATTLOG", "Since-charge usage restored from card (off %lus)", static_cast<unsigned long>(offMs / 1000ULL));
   return true;
 }
@@ -461,6 +520,7 @@ void begin() {
   // without the main loop ever running.
   if (useMagic != BATTERY_USE_MAGIC && !restoreUsage()) anchorUsage();
   if (onExternalPower()) anchorUsage();
+  settleStartPct();
   saveUsage();
 
   lastSampleMs = millis();
@@ -481,7 +541,11 @@ void tick() {
   // Hold the since-charge span at zero for as long as external power is present,
   // so unplugging is what starts the clock. isCharging() is cached, so this is a
   // cheap question once a minute.
-  if (onExternalPower()) anchorUsage();
+  if (onExternalPower()) {
+    anchorUsage();
+  } else {
+    settleStartPct();
+  }
 
   if (now - lastRowMs >= ROW_INTERVAL_MS) {
     lastRowMs = now;
@@ -539,6 +603,18 @@ Usage usage() {
   out.hiClockMs = useHighClockMs;
   out.wifiMs = useWifiMs;
   out.frontlightPctMs = useFrontlightPctMs;
+  out.frontlightOnMs = useFrontlightOnMs;
+  uint8_t pct = 0;
+  if (useStartPct != PCT_PENDING && readPercent(pct)) {
+    out.pctKnown = true;
+    out.startPct = useStartPct;
+    out.nowPct = pct;
+  }
+#if FREEINK_DEVICE_PICCO
+  out.millivolts = powerManager.getBatteryMillivolts();
+#else
+  readGauge16(0x08, out.millivolts);
+#endif
   out.refreshes = useRefreshes;
   out.pageTurns = usePageTurns;
 

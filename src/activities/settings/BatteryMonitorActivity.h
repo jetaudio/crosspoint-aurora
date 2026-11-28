@@ -34,6 +34,9 @@ class BatteryMonitorActivity final : public UiListActivity {
   // rowValues_, and activateIndex() runs on the loop task, so rebuilding from
   // there would swap the strings out from under a frame being drawn.
   void rebuildRows();
+  // Picco: no fuel gauge, so the measured total is a voltage-derived percent
+  // rather than mAh, and the time-in-state counters are shown as facts of their own.
+  void rebuildPiccoRows();
   void addRow(const char* label, std::string value, bool isHeader = false);
 
   // Raised by activateIndex(), consumed by buildScreen() — see rebuildRows().

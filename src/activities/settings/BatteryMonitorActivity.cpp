@@ -36,6 +36,18 @@ constexpr float MAH_PER_REFRESH = 0.028f;      // fitted, +-0.009
 // not use, and a reader looking at this screen should see it named.
 constexpr float SLEEP_STALL_MA = 25.0f;
 
+// Picco coefficients. NOT measured on this board: ESP32-S3 datasheet and
+// LilyGo-bench figures carried over. On the Picco only their RATIOS matter,
+// because the split divides the measured percent between the loads in
+// proportion to them; the section title says the split is uncalibrated.
+constexpr float PICCO_AWAKE_MA = 35.0f;
+constexpr float PICCO_LIGHT_SLEEP_MA = 6.0f;
+constexpr float PICCO_DEEP_SLEEP_MA = 0.4f;
+constexpr float PICCO_CPU_BOOST_EXTRA_MA = 15.0f;
+constexpr float PICCO_FRONTLIGHT_MA_PER_PCT = 0.6f;
+constexpr float PICCO_WIFI_MA = 80.0f;
+constexpr float PICCO_MAH_PER_REFRESH = 0.03f;
+
 float mahFromMs(const uint32_t ms, const float mA) { return static_cast<float>(ms) / 3600000.0f * mA; }
 
 std::string formatDuration(const uint32_t seconds) {
@@ -48,6 +60,17 @@ std::string formatDuration(const uint32_t seconds) {
     snprintf(buf, sizeof(buf), "%lum", static_cast<unsigned long>(m));
   }
   return buf;
+}
+
+// A span and its share of the whole, e.g. "1h 20m  26%".
+std::string durationShare(const uint32_t ms, const uint32_t totalS) {
+  std::string out = formatDuration(ms / 1000);
+  if (totalS > 0) {
+    char buf[16];
+    snprintf(buf, sizeof(buf), "  %d%%", static_cast<int>(static_cast<float>(ms) / 10.0f / totalS + 0.5f));
+    out += buf;
+  }
+  return out;
 }
 
 // One bucket of the estimated split.
@@ -83,28 +106,10 @@ void BatteryMonitorActivity::rebuildRows() {
   rowValues_.clear();
   rowItems_.clear();
 
-#if FREEINK_DEVICE_PICCO
-  const auto status = powerManager.getPiccoBatteryStatus();
-  char reading[32];
-  if (status.percentageKnown && status.millivoltsKnown) {
-    snprintf(reading, sizeof(reading), "%u%% · %u mV", static_cast<unsigned>(status.percentage),
-             static_cast<unsigned>(status.millivolts));
-  } else if (status.percentageKnown) {
-    snprintf(reading, sizeof(reading), "%u%%", static_cast<unsigned>(status.percentage));
-  } else {
-    snprintf(reading, sizeof(reading), "—");
+  if (BoardConfig::isPicco()) {
+    rebuildPiccoRows();
+    return;
   }
-  addRow(tr(STR_BATTERY), reading);
-  const char* source = "—";
-  if (status.externalPowerKnown) {
-    source = status.chargeComplete  ? tr(STR_CHARGED)
-             : status.charging      ? tr(STR_CHARGING)
-             : status.externalPower ? tr(STR_PICCO_BATTERY_USB)
-                                    : tr(STR_PICCO_BATTERY_DISCHARGING);
-  }
-  addRow(tr(STR_PICCO_BATTERY_POWER_SOURCE), source);
-  return;
-#endif
 
   usage_ = BatteryLog::usage();
   addRow(tr(STR_BATT_SINCE_CHARGE), "", /*isHeader=*/true);
@@ -226,4 +231,120 @@ void BatteryMonitorActivity::buildScreen(UiScreen& screen) {
   props.labelText.maxLines = 2;  // also the explicitly-set marker, see SettingsActivity
   syncListViewport(screen, props);
   screen.list(props);
+}
+
+void BatteryMonitorActivity::rebuildPiccoRows() {
+#if FREEINK_DEVICE_PICCO
+  char buf[48];
+  const auto status = powerManager.getPiccoBatteryStatus();
+
+  addRow(tr(STR_BATT_NOW), "", /*isHeader=*/true);
+  if (status.percentageKnown && status.millivoltsKnown) {
+    snprintf(buf, sizeof(buf), "%u%% \xc2\xb7 %u mV", static_cast<unsigned>(status.percentage),
+             static_cast<unsigned>(status.millivolts));
+  } else if (status.percentageKnown) {
+    snprintf(buf, sizeof(buf), "%u%%", static_cast<unsigned>(status.percentage));
+  } else {
+    snprintf(buf, sizeof(buf), "\xe2\x80\x94");
+  }
+  addRow(tr(STR_BATTERY), buf);
+  const char* source = "\xe2\x80\x94";
+  if (status.externalPowerKnown) {
+    source = status.chargeComplete  ? tr(STR_CHARGED)
+             : status.charging      ? tr(STR_CHARGING)
+             : status.externalPower ? tr(STR_PICCO_BATTERY_USB)
+                                    : tr(STR_PICCO_BATTERY_DISCHARGING);
+  }
+  addRow(tr(STR_PICCO_BATTERY_POWER_SOURCE), source);
+
+  usage_ = BatteryLog::usage();
+  addRow(tr(STR_BATT_SINCE_CHARGE), "", /*isHeader=*/true);
+  if (!usage_.valid || usage_.onCharger) {
+    addRow(tr(STR_BATT_NO_DATA), "");
+    return;
+  }
+
+  // The one measured number: percent dropped since the first reading on battery.
+  const int usedPct = usage_.pctKnown ? std::max(0, static_cast<int>(usage_.startPct) - usage_.nowPct) : -1;
+  if (usedPct >= 0) {
+    snprintf(buf, sizeof(buf), "%d%%  (%u%% \xe2\x86\x92 %u%%)", usedPct, static_cast<unsigned>(usage_.startPct),
+             static_cast<unsigned>(usage_.nowPct));
+    addRow(tr(STR_BATT_USED), buf);
+  }
+  addRow(tr(STR_BATT_ELAPSED), formatDuration(usage_.elapsedS));
+
+  // Rates need a span long enough for the 1% steps of a voltage reading to
+  // mean something; below that they are mostly quantisation.
+  const float hours = static_cast<float>(usage_.elapsedS) / 3600.0f;
+  if (usedPct >= 2 && hours >= 0.25f) {
+    const float perHour = static_cast<float>(usedPct) / hours;
+    snprintf(buf, sizeof(buf), "%.1f%%/h", perHour);
+    addRow(tr(STR_BATT_DRAIN_RATE), buf);
+    addRow(tr(STR_BATT_TIME_LEFT),
+           "~" + formatDuration(static_cast<uint32_t>(static_cast<float>(usage_.nowPct) / perHour * 3600.0f)));
+  }
+  if (usage_.pageTurns > 0) {
+    if (usedPct >= 2 && usage_.pageTurns >= 50) {
+      snprintf(buf, sizeof(buf), "%lu  (%.1f%%/100)", static_cast<unsigned long>(usage_.pageTurns),
+               static_cast<float>(usedPct) * 100.0f / static_cast<float>(usage_.pageTurns));
+    } else {
+      snprintf(buf, sizeof(buf), "%lu", static_cast<unsigned long>(usage_.pageTurns));
+    }
+    addRow(tr(STR_BATT_PAGE_TURNS), buf);
+  }
+
+  // Where the time went: measured, no coefficients involved.
+  const uint32_t awakeMs = usage_.runMs > usage_.lightSleepMs ? usage_.runMs - usage_.lightSleepMs : 0;
+  const uint32_t totalS = usage_.elapsedS;
+  addRow(tr(STR_BATT_TIME_SPLIT), "", /*isHeader=*/true);
+  addRow(tr(STR_BATT_AWAKE), durationShare(awakeMs, totalS));
+  addRow(tr(STR_BATT_LIGHT_SLEEP), durationShare(usage_.lightSleepMs, totalS));
+  addRow(tr(STR_BATT_DEEP_SLEEP), durationShare(usage_.deepSleepMs, totalS));
+  if (usage_.hiClockMs >= 60000) addRow(tr(STR_BATT_CPU_BOOST), durationShare(usage_.hiClockMs, totalS));
+  if (usage_.wifiMs >= 60000) addRow(tr(STR_BATT_WIFI_USE), durationShare(usage_.wifiMs, totalS));
+  if (usage_.frontlightOnMs >= 60000) {
+    const std::string light = durationShare(usage_.frontlightOnMs, totalS);
+    snprintf(buf, sizeof(buf), "  @%lu%%",
+             static_cast<unsigned long>(usage_.frontlightPctMs / std::max<uint32_t>(usage_.frontlightOnMs, 1)));
+    addRow(tr(STR_BATT_LIGHT), light + buf);
+  }
+  snprintf(buf, sizeof(buf), "%lu", static_cast<unsigned long>(usage_.refreshes));
+  addRow(tr(STR_BATT_SCREEN_REFRESH), buf);
+
+  // What ate it: the measured percent divided between the loads in proportion
+  // to their (uncalibrated) costs. Without a gauge there is no independent
+  // total to check the split against, so unlike the LilyGo screen there is no
+  // residual row -- which is why the title calls it uncalibrated.
+  Bucket buckets[] = {
+      {StrId::STR_BATT_AWAKE, mahFromMs(awakeMs, PICCO_AWAKE_MA)},
+      {StrId::STR_BATT_LIGHT_SLEEP, mahFromMs(usage_.lightSleepMs, PICCO_LIGHT_SLEEP_MA)},
+      {StrId::STR_BATT_DEEP_SLEEP, mahFromMs(usage_.deepSleepMs, PICCO_DEEP_SLEEP_MA)},
+      {StrId::STR_BATT_CPU_BOOST, mahFromMs(usage_.hiClockMs, PICCO_CPU_BOOST_EXTRA_MA)},
+      {StrId::STR_BATT_LIGHT, mahFromMs(usage_.frontlightPctMs, PICCO_FRONTLIGHT_MA_PER_PCT)},
+      {StrId::STR_BATT_WIFI_USE, mahFromMs(usage_.wifiMs, PICCO_WIFI_MA)},
+      {StrId::STR_BATT_SCREEN_REFRESH, static_cast<float>(usage_.refreshes) * PICCO_MAH_PER_REFRESH},
+      {StrId::STR_BATT_SLEEP_STALL, mahFromMs(usage_.sleepStallMs, SLEEP_STALL_MA)},
+  };
+  float weightTotal = 0.0f;
+  for (const auto& b : buckets) weightTotal += b.mah;
+  if (weightTotal > 0.0f) {
+    addRow(tr(STR_BATT_ESTIMATE_UNCALIBRATED), "", /*isHeader=*/true);
+    std::sort(std::begin(buckets), std::end(buckets), [](const Bucket& a, const Bucket& b) { return a.mah > b.mah; });
+    for (const auto& b : buckets) {
+      const float share = b.mah / weightTotal;
+      if (share < 0.01f) continue;
+      if (usedPct > 0) {
+        snprintf(buf, sizeof(buf), "~%.1f%%  (%d%%)", share * static_cast<float>(usedPct),
+                 static_cast<int>(share * 100.0f + 0.5f));
+      } else {
+        snprintf(buf, sizeof(buf), "%d%%", static_cast<int>(share * 100.0f + 0.5f));
+      }
+      addRow(I18N.get(b.label), buf);
+    }
+  }
+  if (usage_.sleepStalls > 0) {
+    snprintf(buf, sizeof(buf), "%lu x", static_cast<unsigned long>(usage_.sleepStalls));
+    addRow(tr(STR_BATT_SLEEP_STALL), buf);
+  }
+#endif
 }

@@ -90,6 +90,15 @@ struct Usage {
   uint32_t sleepStallMs = 0;  // time lost polling a power line that would not release
   uint32_t sleepStalls = 0;   // how many sleeps hit the release-poll ceiling
   bool lastParkOk = true;     // did the last sleep park the panel PMIC
+  // Charge in percent. The only "used" figure on a board with no coulomb
+  // counter (Picco: the percentage is read off the pack voltage). startPct is
+  // taken at the first reading on battery, not on the cable, because a
+  // charging pack reads high until the surface charge settles.
+  bool pctKnown = false;
+  uint8_t startPct = 0;
+  uint8_t nowPct = 0;
+  uint16_t millivolts = 0;
+  uint32_t frontlightOnMs = 0;  // wall time with the frontlight on (any level)
 };
 Usage usage();
 
