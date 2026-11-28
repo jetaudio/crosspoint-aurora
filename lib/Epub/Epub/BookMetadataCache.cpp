@@ -13,7 +13,7 @@
 #include "FsHelpers.h"
 
 namespace {
-constexpr uint8_t BOOK_CACHE_VERSION = 10;  // v10: ignore ambiguous guide text references
+constexpr uint8_t BOOK_CACHE_VERSION = 11;  // v11: reading-order end (trailing linear="no" items)
 constexpr char bookBinFile[] = "/book.bin";
 constexpr char tmpSpineBinFile[] = "/spine.bin.tmp";
 constexpr char tmpTocBinFile[] = "/toc.bin.tmp";
@@ -72,6 +72,7 @@ BookMetadataCache::TocEntry readTocEntryFrom(F& file) {
 bool BookMetadataCache::beginWrite() {
   buildMode = true;
   spineCount = 0;
+  readingSpineEnd = 0;
   tocCount = 0;
   LOG_DBG("BMC", "Entering write mode");
   return true;
@@ -207,7 +208,8 @@ bool BookMetadataCache::buildBookBin(const std::string& epubPath, const BookMeta
   serialization::BufferedFileReader tocIn(tocFile, BUILD_IO_BUFFER_SIZE);
 
   constexpr uint32_t headerASize =
-      sizeof(BOOK_CACHE_VERSION) + /* LUT Offset */ sizeof(uint32_t) + sizeof(spineCount) + sizeof(tocCount);
+      sizeof(BOOK_CACHE_VERSION) + /* LUT Offset */ sizeof(uint32_t) + sizeof(spineCount) + sizeof(tocCount) +
+      sizeof(readingSpineEnd);
   const uint32_t metadataSize = metadata.title.size() + metadata.author.size() + metadata.language.size() +
                                 metadata.coverItemHref.size() + metadata.textReferenceHref.size() +
                                 sizeof(uint32_t) * 5;
@@ -219,6 +221,9 @@ bool BookMetadataCache::buildBookBin(const std::string& epubPath, const BookMeta
   serialization::writePod(bookOut, lutOffset);
   serialization::writePod(bookOut, spineCount);
   serialization::writePod(bookOut, tocCount);
+  // A book whose items are all linear="no" has no reading order to cut: keep them all.
+  const uint16_t readingEnd = readingSpineEnd > 0 ? readingSpineEnd : spineCount;
+  serialization::writePod(bookOut, readingEnd);
   // Metadata
   serialization::writeString(bookOut, metadata.title);
   serialization::writeString(bookOut, metadata.author);
@@ -398,7 +403,7 @@ uint32_t BookMetadataCache::writeTocEntry(HalFile& file, const TocEntry& entry) 
 
 // Note: for the LUT to be accurate, this **MUST** be called for all spine items before `addTocEntry` is ever called
 // this is because in this function we're marking positions of the items
-void BookMetadataCache::createSpineEntry(const std::string& href) {
+void BookMetadataCache::createSpineEntry(const std::string& href, const bool linear) {
   if (!buildMode || !spineFile) {
     LOG_DBG("BMC", "createSpineEntry called but not in build mode");
     return;
@@ -411,6 +416,7 @@ void BookMetadataCache::createSpineEntry(const std::string& href) {
     writeSpineEntry(spineFile, entry);
   }
   spineCount++;
+  if (linear) readingSpineEnd = spineCount;
 }
 
 std::string BookMetadataCache::filenameOf(const std::string& path) {
@@ -538,7 +544,7 @@ bool BookMetadataCache::load() {
   }
 
   if (!serialization::tryReadPod(bookFile, lutOffset) || !serialization::tryReadPod(bookFile, spineCount) ||
-      !serialization::tryReadPod(bookFile, tocCount) ||
+      !serialization::tryReadPod(bookFile, tocCount) || !serialization::tryReadPod(bookFile, readingSpineEnd) ||
       !serialization::tryReadString(bookFile, coreMetadata.title, lutOffset) ||
       !serialization::tryReadString(bookFile, coreMetadata.author, lutOffset) ||
       !serialization::tryReadString(bookFile, coreMetadata.language, lutOffset) ||

@@ -1677,7 +1677,7 @@ bool EpubReaderActivity::pageTurnImpl(bool isForwardTurn) {
       nextPageNumber = section->currentPage;
       lastPageTurnTime = millis();
       return true;
-    } else if (currentSpineIndex + 1 < epub->getSpineItemsCount()) {
+    } else if (currentSpineIndex + 1 < epub->getReadingSpineEnd()) {
       RenderLock lock;
       nextPageNumber = 0;
       currentSpineIndex++;
@@ -1831,7 +1831,7 @@ bool EpubReaderActivity::isAtEndOfBook() const { return epub && currentSpineInde
 
 void EpubReaderActivity::onReturnFromEndOfBook() {
   if (epub && epub->getSpineItemsCount() > 0) {
-    currentSpineIndex = epub->getSpineItemsCount() - 1;
+    currentSpineIndex = epub->getReadingSpineEnd() - 1;
     nextPageNumber = 0;
     pendingPageJump = std::numeric_limits<uint16_t>::max();
   }

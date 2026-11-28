@@ -89,6 +89,10 @@ class Epub {
   BookMetadataCache::SpineEntry getSpineItem(int spineIndex) const;
   BookMetadataCache::TocEntry getTocItem(int tocIndex) const;
   int getSpineItemsCount() const;
+  // Spine items in the reading order: everything up to the last linear item.
+  // Paging forward past it ends the book (trailing linear="no" items stay
+  // reachable through links and the ToC).
+  int getReadingSpineEnd() const;
   int getTocItemsCount() const;
   int getTocIndexForSpineIndex(int spineIndex) const;
   size_t getCumulativeSpineItemSize(int spineIndex) const;
