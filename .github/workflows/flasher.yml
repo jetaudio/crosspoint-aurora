@@ -94,12 +94,14 @@ jobs:
           name: parts-${{ matrix.pio_env }}
           path: parts
 
+  # Assembles the site and uploads it as the Pages artifact. Deploying is a
+  # separate job on purpose: deploy-pages looks the artifact up through the API,
+  # and run in the same job right after the upload it sometimes does not see it
+  # yet ("No artifacts named github-pages"). A separate job also means a failed
+  # deploy can be re-run without uploading a second artifact of the same name.
   publish:
     needs: build
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v6
 
@@ -119,5 +121,13 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
+
+  deploy:
+    needs: publish
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v4
