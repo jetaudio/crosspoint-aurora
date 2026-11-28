@@ -1,4 +1,5 @@
 #pragma once
+#include <BoardConfig.h>
 #include <FreeInkApp.h>
 #include <FreeInkUIGfxRenderer.h>
 #include <FreeInkUIIcon.h>
@@ -167,7 +168,7 @@ inline freeink::ui::InputSnapshot touchSnapshotFrom(const MappedInputManager& ma
   freeink::ui::InputSnapshot snap{};
   // Live contact position: only InputDrag-masked elements (sliders) react, so
   // carrying it in every snapshot is free for ordinary screens.
-  if (mappedInput.isScreenTouchHeld(tx, ty)) {
+  if (!BoardConfig::isPicco() && mappedInput.isScreenTouchHeld(tx, ty)) {
     snap.touchHeld = true;
     snap.touchX = static_cast<int16_t>(tx);
     snap.touchY = static_cast<int16_t>(ty);

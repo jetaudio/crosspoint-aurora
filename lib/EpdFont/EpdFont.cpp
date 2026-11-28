@@ -154,7 +154,7 @@ int8_t EpdFont::getKerning(const uint32_t leftCp, const uint32_t rightCp) const 
     return 0;
   }
 
-  // Dense (SD-card fonts, mapped straight out of the .cpfont).
+  // Dense matrix.
   return data->kernMatrix[(lc - 1) * data->kernRightClassCount + (rc - 1)];
 }
 

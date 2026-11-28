@@ -80,4 +80,19 @@ bool isLibraryIndexDirty();
 // book extension, and no hidden or system folder or file name.
 bool isLibraryBookFile(std::string_view path);
 
+// Books kept off the shelf without touching the file (a finished book, when the
+// reader is set to clear those). The list lives beside the index; a change marks
+// the index dirty so the next rebuild drops or restores the book. Both return
+// true when the list changed. `path` is the book's full path, as the reader
+// opens it.
+bool hideFromLibrary(std::string_view path);
+bool unhideFromLibrary(std::string_view path);
+
+// Notice books that reached the card by any route the firmware did not see
+// (a card reader, another device): fingerprints the book files under "/books"
+// and "/.books" and marks the index dirty when the fingerprint differs from the
+// one stored at the last check. Cheap next to a rebuild: it reads directory
+// entries only. Returns true when a change was found.
+bool detectBookFolderChanges();
+
 }  // namespace library

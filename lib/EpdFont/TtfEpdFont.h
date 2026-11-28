@@ -30,7 +30,7 @@
 //     actual page needs, then stop touching the allocator (clearCache keeps the
 //     capacity across page turns). Bounded by a hard byte cap that flushes when
 //     full, and shed entirely by releaseResidentCaches() on heap-critical
-//     transitions — on par with the SD (.cpfont) font system's discipline.
+//     transitions.
 //   * caches live in PSRAM when the board has it (FontPsram / FontAlloc), so
 //     glyph arenas don't consume scarce internal SRAM.
 //
@@ -75,13 +75,13 @@ class TtfEpdFont {
 
   EpdFontFamily family() const;
 
-  // Per-scope reset (mirrors SdCardFont::clearCache): retains resident glyph
+  // Per-scope reset: retains resident glyph
   // data across PrewarmScopes so build() faults only missing glyphs against
   // f.cps and serves page turns from idle-prewarmed glyphs with zero FreeType
   // rasterizations. Full release still happens via releaseResidentCaches().
   void clearCache();
 
-  // Heap-critical teardown (mirrors SdCardFont::releaseResidentCaches): free
+  // Heap-critical teardown: free
   // every rebuildable cache — the byte arenas, glyph tables, and the lazy bold/
   // italic/bold-italic FreeType faces — keeping only the regular face live so
   // coverage() still answers without a reload. Everything faults back in on

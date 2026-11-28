@@ -94,8 +94,8 @@ if (parsedSize != fileSize) {
 
 Version 74 keeps the binary layout and rebuilds completed and partial sections.
 Runtime TrueType advances no longer round up before the final pixel snap, which
-can change cached line breaks and word positions. Bitmap fonts and `.cpfont`
-files are unchanged. Book metadata and saved progress are kept.
+can change cached line breaks and word positions. Built-in bitmap fonts are
+unchanged. Book metadata and saved progress are kept.
 
 ### Version 73
 
@@ -217,7 +217,7 @@ section font. Each TextBlock ends with a `hasWordFonts` flag. When set, it is
 followed by three signed 32-bit font ids and one slot byte per word: 0 draws the
 word in the block's font, `n` in font `n - 1`; bit 0x80 of a slot marks CSS
 small caps (the word text keeps its original case). Mixed-size words share the baseline
-of the tallest font. SD (.cpfont) and vector fonts use sized variants for
+of the tallest font. Built-in and SD (TrueType) fonts use sized variants for
 headings, CSS font-size blocks, inline runs and drop caps. A font-size span
 holding a whole paragraph sizes that paragraph.
 

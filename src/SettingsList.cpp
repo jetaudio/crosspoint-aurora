@@ -57,7 +57,8 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                          {StrId::STR_PAGES_1, StrId::STR_PAGES_5, StrId::STR_PAGES_10, StrId::STR_PAGES_15,
                           StrId::STR_PAGES_30, StrId::STR_NEVER},
                          "refreshFrequency", StrId::STR_CAT_DISPLAY));
-  emit(SettingInfo::Enum(StrId::STR_UI_THEME, &CrossPointSettings::uiTheme, homeThemeValues(), "uiTheme",
+  emit(SettingInfo::Enum(StrId::STR_LIBRARY_STYLE, &CrossPointSettings::homeLibraryStyle,
+                         {StrId::STR_MENU_STYLE_LIST, StrId::STR_LIBRARY_STYLE_CAROUSEL}, "homeLibraryStyle",
                          StrId::STR_CAT_DISPLAY));
   if (!BoardConfig::hasTouch()) {
     auto fadingFix = SettingInfo::Toggle(StrId::STR_SUNLIGHT_FADING_FIX, &CrossPointSettings::fadingFix, "fadingFix",
@@ -82,9 +83,21 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                          "textStrokeWeight", StrId::STR_CAT_READER)
            .withTextSettings());
   emit(SettingInfo::Toggle(StrId::STR_DROP_CAPS, &CrossPointSettings::dropCapsEnabled, "dropCapsEnabled",
-                           StrId::STR_CAT_READER));
+                           StrId::STR_CAT_READER)
+           .withTextSettings());
+  emit(SettingInfo::Enum(
+           StrId::STR_DROP_CAP_SIZE, &CrossPointSettings::dropCapSize,
+           {StrId::STR_DROP_CAP_TWO_LINES, StrId::STR_DROP_CAP_THREE_LINES, StrId::STR_DROP_CAP_FOUR_LINES},
+           "dropCapSize", StrId::STR_CAT_READER)
+           .withTextSettings());
+  emit(SettingInfo::Value(StrId::STR_DROP_CAP_FONT_SIZE, &CrossPointSettings::dropCapFontScale,
+                          {CrossPointSettings::DROP_CAP_FONT_SCALE_MIN, CrossPointSettings::DROP_CAP_FONT_SCALE_MAX,
+                           CrossPointSettings::DROP_CAP_FONT_SCALE_STEP},
+                          "dropCapFontScale", StrId::STR_CAT_READER)
+           .withTextSettings());
   emit(SettingInfo::Toggle(StrId::STR_SMALL_CAPS, &CrossPointSettings::smallCapsFirstLine, "smallCapsFirstLine",
-                           StrId::STR_CAT_READER));
+                           StrId::STR_CAT_READER)
+           .withTextSettings());
   // Built-in font-family entry. Replaced per-call with a registry-aware
   // version when SD fonts are installed.
   emit(SettingInfo::Enum(StrId::STR_FONT_FAMILY, &CrossPointSettings::fontFamily, {StrId::STR_NOTO_SANS}, "fontFamily",
@@ -130,7 +143,7 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   emit(SettingInfo::Enum(
       StrId::STR_ORIENTATION, &CrossPointSettings::orientation,
       {StrId::STR_PORTRAIT, StrId::STR_LANDSCAPE_CW, StrId::STR_ORIENTATION_INVERTED, StrId::STR_LANDSCAPE_CCW},
-      "orientation", StrId::STR_CAT_READER));
+      "orientation", BoardConfig::isPicco() ? StrId::STR_CAT_DISPLAY : StrId::STR_CAT_READER));
   emit(SettingInfo::Toggle(StrId::STR_EXTRA_SPACING, &CrossPointSettings::extraParagraphSpacing,
                            "extraParagraphSpacing", StrId::STR_CAT_READER)
            .withTextSettings());
@@ -150,42 +163,36 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
   emit(SettingInfo::Toggle(StrId::STR_SAVE_VOCABULARY_LOOKUPS, &CrossPointSettings::vocabularyHistoryEnabled,
                            "vocabularyHistoryEnabled", StrId::STR_CAT_READER));
   // --- Controls ---
-  emit(SettingInfo::Enum(StrId::STR_USER_BTN_HOLD, &CrossPointSettings::userBtnLongAction, buttonActionValues(),
-                         "userBtnLongAction", StrId::STR_CAT_CONTROLS));
-  emit(SettingInfo::Enum(StrId::STR_KEY_G10_TAP, &CrossPointSettings::keyG10ShortAction, buttonActionValues(),
-                         "keyG10ShortAction", StrId::STR_CAT_CONTROLS));
-  emit(SettingInfo::Enum(StrId::STR_KEY_G10_HOLD, &CrossPointSettings::keyG10LongAction, buttonActionValues(),
-                         "keyG10LongAction", StrId::STR_CAT_CONTROLS));
-  emit(SettingInfo::Enum(StrId::STR_KEY_G1_TAP, &CrossPointSettings::keyG1ShortAction, buttonActionValues(),
-                         "keyG1ShortAction", StrId::STR_CAT_CONTROLS));
-  emit(SettingInfo::Enum(StrId::STR_KEY_G1_HOLD, &CrossPointSettings::keyG1LongAction, buttonActionValues(),
-                         "keyG1LongAction", StrId::STR_CAT_CONTROLS));
-  emit(SettingInfo::Enum(StrId::STR_KEY_G46_TAP, &CrossPointSettings::keyG46ShortAction, buttonActionValues(),
-                         "keyG46ShortAction", StrId::STR_CAT_CONTROLS));
-  emit(SettingInfo::Enum(StrId::STR_KEY_G46_HOLD, &CrossPointSettings::keyG46LongAction, buttonActionValues(),
-                         "keyG46LongAction", StrId::STR_CAT_CONTROLS));
-  emit(SettingInfo::Enum(StrId::STR_KEY_G47_TAP, &CrossPointSettings::keyG47ShortAction, buttonActionValues(),
-                         "keyG47ShortAction", StrId::STR_CAT_CONTROLS));
-  emit(SettingInfo::Enum(StrId::STR_USER_BTN_TAP, &CrossPointSettings::userBtnShortAction, buttonActionValues(),
-                         "userBtnShortAction", StrId::STR_CAT_CONTROLS));
-  emit(SettingInfo::Enum(StrId::STR_KEY_G47_HOLD, &CrossPointSettings::keyG47LongAction, buttonActionValues(),
-                         "keyG47LongAction", StrId::STR_CAT_CONTROLS));
-  emit(SettingInfo::Enum(StrId::STR_PWR_BTN_HOLD, &CrossPointSettings::pwrBtnLongAction, buttonActionValues(),
-                         "pwrBtnLongAction", StrId::STR_CAT_CONTROLS));
-  emit(SettingInfo::Enum(
-      StrId::STR_SHOW_BUTTON_HINTS, &CrossPointSettings::showButtonHints,
-      {StrId::STR_BUTTON_HINTS_FRONT_ONLY, StrId::STR_BUTTON_HINTS_FRONT_EDGE, StrId::STR_BUTTON_HINTS_OFF},
-      "showButtonHints", StrId::STR_CAT_CONTROLS));
-  emit(SettingInfo::Enum(StrId::STR_LONG_PRESS_MENU, &CrossPointSettings::longPressMenuFunction,
-                         buildLongPressMenuValues(), "longPressMenuFunction", StrId::STR_CAT_CONTROLS));
-  emit(SettingInfo::Enum(StrId::STR_SHORT_PWR_BTN, &CrossPointSettings::shortPwrBtn,
-                         {StrId::STR_IGNORE, StrId::STR_SLEEP, StrId::STR_PAGE_NEXT, StrId::STR_FORCE_REFRESH,
-                          StrId::STR_FOOTNOTES, StrId::STR_CONFIRM, StrId::STR_PAGE_PREV},
-                         "shortPwrBtn", StrId::STR_CAT_CONTROLS));
-  emit(SettingInfo::Enum(StrId::STR_SHORT_PWR_BTN, &CrossPointSettings::shortPwrBtn,
-                         {StrId::STR_IGNORE, StrId::STR_SLEEP, StrId::STR_PAGE_NEXT, StrId::STR_FORCE_REFRESH,
-                          StrId::STR_FOOTNOTES, StrId::STR_DISABLED, StrId::STR_PAGE_PREV},
-                         "shortPwrBtn", StrId::STR_CAT_CONTROLS));
+  if (!BoardConfig::isPicco()) {
+    emit(SettingInfo::Enum(StrId::STR_USER_BTN_HOLD, &CrossPointSettings::userBtnLongAction, buttonActionValues(),
+                           "userBtnLongAction", StrId::STR_CAT_CONTROLS));
+    emit(SettingInfo::Enum(StrId::STR_KEY_G10_TAP, &CrossPointSettings::keyG10ShortAction, buttonActionValues(),
+                           "keyG10ShortAction", StrId::STR_CAT_CONTROLS));
+    emit(SettingInfo::Enum(StrId::STR_KEY_G10_HOLD, &CrossPointSettings::keyG10LongAction, buttonActionValues(),
+                           "keyG10LongAction", StrId::STR_CAT_CONTROLS));
+    emit(SettingInfo::Enum(StrId::STR_KEY_G1_TAP, &CrossPointSettings::keyG1ShortAction, buttonActionValues(),
+                           "keyG1ShortAction", StrId::STR_CAT_CONTROLS));
+    emit(SettingInfo::Enum(StrId::STR_KEY_G1_HOLD, &CrossPointSettings::keyG1LongAction, buttonActionValues(),
+                           "keyG1LongAction", StrId::STR_CAT_CONTROLS));
+    emit(SettingInfo::Enum(StrId::STR_KEY_G46_TAP, &CrossPointSettings::keyG46ShortAction, buttonActionValues(),
+                           "keyG46ShortAction", StrId::STR_CAT_CONTROLS));
+    emit(SettingInfo::Enum(StrId::STR_KEY_G46_HOLD, &CrossPointSettings::keyG46LongAction, buttonActionValues(),
+                           "keyG46LongAction", StrId::STR_CAT_CONTROLS));
+    emit(SettingInfo::Enum(StrId::STR_KEY_G47_TAP, &CrossPointSettings::keyG47ShortAction, buttonActionValues(),
+                           "keyG47ShortAction", StrId::STR_CAT_CONTROLS));
+    emit(SettingInfo::Enum(StrId::STR_USER_BTN_TAP, &CrossPointSettings::userBtnShortAction, buttonActionValues(),
+                           "userBtnShortAction", StrId::STR_CAT_CONTROLS));
+    emit(SettingInfo::Enum(StrId::STR_KEY_G47_HOLD, &CrossPointSettings::keyG47LongAction, buttonActionValues(),
+                           "keyG47LongAction", StrId::STR_CAT_CONTROLS));
+    emit(SettingInfo::Enum(StrId::STR_PWR_BTN_HOLD, &CrossPointSettings::pwrBtnLongAction, buttonActionValues(),
+                           "pwrBtnLongAction", StrId::STR_CAT_CONTROLS));
+    emit(SettingInfo::Enum(
+        StrId::STR_SHOW_BUTTON_HINTS, &CrossPointSettings::showButtonHints,
+        {StrId::STR_BUTTON_HINTS_FRONT_ONLY, StrId::STR_BUTTON_HINTS_FRONT_EDGE, StrId::STR_BUTTON_HINTS_OFF},
+        "showButtonHints", StrId::STR_CAT_CONTROLS));
+    emit(SettingInfo::Enum(StrId::STR_LONG_PRESS_MENU, &CrossPointSettings::longPressMenuFunction,
+                           buildLongPressMenuValues(), "longPressMenuFunction", StrId::STR_CAT_CONTROLS));
+  }
 #if FREEINK_CAP_HAPTIC
   emit(SettingInfo::Enum(StrId::STR_VIBRATION, &CrossPointSettings::vibration,
                          {StrId::STR_VIBRATION_TOUCH, StrId::STR_VIBRATION_TOUCH_PAGE, StrId::STR_STATE_OFF},
@@ -194,28 +201,34 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
                          {StrId::STR_HAPTIC_LOW, StrId::STR_HAPTIC_MEDIUM, StrId::STR_HAPTIC_HIGH}, "hapticIntensity",
                          StrId::STR_CAT_CONTROLS));
 #endif
-  emit(SettingInfo::Enum(
-      StrId::STR_SIDE_BTN_LAYOUT, &CrossPointSettings::sideButtonLayout,
-      {StrId::STR_PREV_NEXT, StrId::STR_NEXT_PREV, StrId::STR_DISABLED, StrId::STR_NEXT_NEXT, StrId::STR_PREV_PREV},
-      "sideButtonLayout", StrId::STR_CAT_CONTROLS));
+  if (!BoardConfig::isPicco()) {
+    emit(SettingInfo::Enum(
+        StrId::STR_SIDE_BTN_LAYOUT, &CrossPointSettings::sideButtonLayout,
+        {StrId::STR_PREV_NEXT, StrId::STR_NEXT_PREV, StrId::STR_DISABLED, StrId::STR_NEXT_NEXT, StrId::STR_PREV_PREV},
+        "sideButtonLayout", StrId::STR_CAT_CONTROLS));
+  }
 #if FREEINK_DEVICE_PICCO
+  emit(SettingInfo::Enum(StrId::STR_POWER_BUTTON, &CrossPointSettings::piccoPowerButtonMode,
+                         {StrId::STR_PICCO_POWER_PRESS, StrId::STR_PICCO_POWER_HOLD}, "piccoPowerButtonMode",
+                         StrId::STR_CAT_CONTROLS));
   emit(SettingInfo::Enum(StrId::STR_SLIDE_SWITCH, &CrossPointSettings::slideSwitchAction,
-                         {StrId::STR_FRONTLIGHT, StrId::STR_NIGHT_MODE, StrId::STR_TOUCH_READER_CONTROLS},
-                         "slideSwitchAction", StrId::STR_CAT_CONTROLS));
+                         {StrId::STR_FRONTLIGHT, StrId::STR_NIGHT_MODE}, "slideSwitchAction", StrId::STR_CAT_CONTROLS));
 #endif
   // The reader menu style stays available on button boards (the toolbar
   // chrome is button-navigable); only the touch controls are hidden.
   if (BoardConfig::hasTouch()) {
-    emit(SettingInfo::Toggle(StrId::STR_TOUCH_READER_CONTROLS, &CrossPointSettings::touchReaderControls,
-                             "touchReaderControls", StrId::STR_CAT_CONTROLS));
-    emit(SettingInfo::Enum(StrId::STR_NEXT_PAGE_GESTURE, &CrossPointSettings::pageTurnGesture,
-                           {StrId::STR_TAP_AND_SWIPE, StrId::STR_TAP_ONLY, StrId::STR_SWIPE_ONLY,
-                            StrId::STR_INVERTED_TAP, StrId::STR_DISABLED},
-                           "pageTurnGesture", StrId::STR_CAT_CONTROLS));
-    emit(SettingInfo::Enum(StrId::STR_PREV_PAGE_GESTURE, &CrossPointSettings::previousPageGesture,
-                           {StrId::STR_TAP_AND_SWIPE, StrId::STR_TAP_ONLY, StrId::STR_SWIPE_ONLY,
-                            StrId::STR_INVERTED_TAP, StrId::STR_DISABLED},
-                           "previousPageGesture", StrId::STR_CAT_CONTROLS));
+    if (!BoardConfig::isPicco()) {
+      emit(SettingInfo::Toggle(StrId::STR_TOUCH_READER_CONTROLS, &CrossPointSettings::touchReaderControls,
+                               "touchReaderControls", StrId::STR_CAT_CONTROLS));
+      emit(SettingInfo::Enum(StrId::STR_NEXT_PAGE_GESTURE, &CrossPointSettings::pageTurnGesture,
+                             {StrId::STR_TAP_AND_SWIPE, StrId::STR_TAP_ONLY, StrId::STR_SWIPE_ONLY,
+                              StrId::STR_INVERTED_TAP, StrId::STR_DISABLED},
+                             "pageTurnGesture", StrId::STR_CAT_CONTROLS));
+      emit(SettingInfo::Enum(StrId::STR_PREV_PAGE_GESTURE, &CrossPointSettings::previousPageGesture,
+                             {StrId::STR_TAP_AND_SWIPE, StrId::STR_TAP_ONLY, StrId::STR_SWIPE_ONLY,
+                              StrId::STR_INVERTED_TAP, StrId::STR_DISABLED},
+                             "previousPageGesture", StrId::STR_CAT_CONTROLS));
+    }
   }
   // The reader-menu gesture choice only makes sense where the menu stays
   // reachable without the tap and the bottom edge is free (the capacitive
@@ -227,27 +240,32 @@ void forEachBaseSetting(SettingVisitor visit, void* context) {
     emit(SettingInfo::Enum(StrId::STR_SHOW_READER_MENU, &CrossPointSettings::showReaderMenu,
                            {StrId::STR_STATE_OFF, StrId::STR_STATE_TAP, StrId::STR_STATE_SWIPE_UP}, "tapForReaderMenu",
                            StrId::STR_CAT_CONTROLS));
-  if (!BoardConfig::hasTouch())
-    emit(SettingInfo::Toggle(StrId::STR_FRONT_BTN_FOLLOW_ORIENTATION, &CrossPointSettings::frontButtonFollowOrientation,
-                             "frontButtonFollowOrientation", StrId::STR_CAT_CONTROLS));
-  emit(SettingInfo::Toggle(StrId::STR_SIDE_BTN_FOLLOW_ORIENTATION, &CrossPointSettings::sideButtonFollowOrientation,
-                           "sideButtonFollowOrientation", StrId::STR_CAT_CONTROLS));
-  emit(SettingInfo::Enum(StrId::STR_LONG_PRESS_BEHAVIOR, &CrossPointSettings::longPressButtonBehavior,
-                         {StrId::STR_LONG_PRESS_BEHAVIOR_OFF, StrId::STR_LONG_PRESS_BEHAVIOR_SKIP,
-                          StrId::STR_LONG_PRESS_BEHAVIOR_ORIENTATION},
-                         "longPressButtonBehavior", StrId::STR_CAT_CONTROLS));
-  emit(buildLongPressMenuSetting());
-  if (CrossPointSettings::hasPowerDoubleClick()) emit(buildDoublePowerButtonSetting());
-  emit(buildShortPowerButtonSetting());
+  if (!BoardConfig::isPicco()) {
+    if (!BoardConfig::hasTouch())
+      emit(SettingInfo::Toggle(StrId::STR_FRONT_BTN_FOLLOW_ORIENTATION,
+                               &CrossPointSettings::frontButtonFollowOrientation, "frontButtonFollowOrientation",
+                               StrId::STR_CAT_CONTROLS));
+    emit(SettingInfo::Toggle(StrId::STR_SIDE_BTN_FOLLOW_ORIENTATION, &CrossPointSettings::sideButtonFollowOrientation,
+                             "sideButtonFollowOrientation", StrId::STR_CAT_CONTROLS));
+    emit(SettingInfo::Enum(StrId::STR_LONG_PRESS_BEHAVIOR, &CrossPointSettings::longPressButtonBehavior,
+                           {StrId::STR_LONG_PRESS_BEHAVIOR_OFF, StrId::STR_LONG_PRESS_BEHAVIOR_SKIP,
+                            StrId::STR_LONG_PRESS_BEHAVIOR_ORIENTATION},
+                           "longPressButtonBehavior", StrId::STR_CAT_CONTROLS));
+    emit(buildLongPressMenuSetting());
+    if (CrossPointSettings::hasPowerDoubleClick()) emit(buildDoublePowerButtonSetting());
+    emit(buildShortPowerButtonSetting());
+  }
   // Always persisted; isHiddenOnDevice() hides it when the IMU probe fails.
   emit(SettingInfo::Enum(StrId::STR_TILT_PAGE_TURN, &CrossPointSettings::tiltPageTurn,
                          {StrId::STR_STATE_OFF, StrId::STR_NORMAL, StrId::STR_INVERTED}, "tiltPageTurn",
                          StrId::STR_CAT_CONTROLS));
-  emit(SettingInfo::Toggle(StrId::STR_PWR_BTN_FOOTNOTE_BACK, &CrossPointSettings::pwrBtnFootnoteBack,
-                           "pwrBtnFootnoteBack", StrId::STR_CAT_CONTROLS));
-  if (!BoardConfig::hasTouch())
-    emit(SettingInfo::Toggle(StrId::STR_BACK_SHORT_TO_FILE_BROWSER, &CrossPointSettings::backShortToFileBrowser,
-                             "backShortToFileBrowser", StrId::STR_CAT_CONTROLS));
+  if (!BoardConfig::isPicco()) {
+    emit(SettingInfo::Toggle(StrId::STR_PWR_BTN_FOOTNOTE_BACK, &CrossPointSettings::pwrBtnFootnoteBack,
+                             "pwrBtnFootnoteBack", StrId::STR_CAT_CONTROLS));
+    if (!BoardConfig::hasTouch())
+      emit(SettingInfo::Toggle(StrId::STR_BACK_SHORT_TO_FILE_BROWSER, &CrossPointSettings::backShortToFileBrowser,
+                               "backShortToFileBrowser", StrId::STR_CAT_CONTROLS));
+  }
 
   // Persisted here; set from the Connectivity -> Plugins popup.
   emit(SettingInfo::Toggle(StrId::STR_PLUGINS, &CrossPointSettings::pluginsEnabled, "pluginsEnabled").withWebHidden());

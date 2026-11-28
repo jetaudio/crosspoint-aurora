@@ -10,6 +10,7 @@
 
 #include "util/HomeButtonInput.h"
 #include "util/PowerButtonInput.h"
+#include "util/ReaderTouchZones.h"
 
 class CrossPointSettings : public PersistableStore<CrossPointSettings> {
  private:
@@ -142,6 +143,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   static constexpr uint8_t STORED_NOTOSANS = 1;
   static constexpr uint8_t LEGACY_OPENDYSLEXIC = 2;
   static constexpr uint8_t BUILTIN_FONT_COUNT = FONT_FAMILY_COUNT;
+  static uint8_t readerBuiltinFontCount() { return BoardConfig::isPicco() ? 0 : BUILTIN_FONT_COUNT; }
   // Reader font size is a point size, not an enum slot — see fontPointSize.
   // Legacy 1.4-and-earlier files stored a 0..3 SMALL/MEDIUM/LARGE/EXTRA_LARGE
   // slot; fromJson() folds that range up (see LEGACY_FONT_SIZE_MAX).
@@ -260,10 +262,9 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     LONG_PRESS_BUTTON_BEHAVIOR_COUNT
   };
 
-  // UI Theme
-  // Persisted by index. AURORA held 4 before upstream added COVER_GRID, so the
-  // grid is 5 in this fork.
-  enum UI_THEME { CLASSIC = 0, LYRA = 1, LYRA_3_COVERS = 2, ROUNDEDRAFF = 3, AURORA = 4, COVER_GRID = 5 };
+  // How the home screen lays out its library zone (the recent books under the
+  // "Now Reading" card): a list of cards, or a strip of covers centred on the selection.
+  enum HOME_LIBRARY_STYLE { HOME_LIBRARY_LIST = 0, HOME_LIBRARY_CAROUSEL = 1, HOME_LIBRARY_STYLE_COUNT };
 
   // Image rendering in EPUB reader. IMAGES_DISPLAY_BW lays images out like
   // IMAGES_DISPLAY but draws them as a B/W dither, so image pages skip the
@@ -364,8 +365,10 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // real ink against a paper-white panel, and text reads thin without it.
   uint8_t textStrokeWeight = 3;
   // Short power button click behaviour
-  uint8_t shortPwrBtn = IGNORE;
+  uint8_t shortPwrBtn = BoardConfig::isPicco() ? SLEEP : IGNORE;
   uint8_t doublePwrBtn = defaultDoublePwrBtn();
+  enum PICCO_POWER_BUTTON_MODE : uint8_t { PICCO_POWER_PRESS = 0, PICCO_POWER_HOLD };
+  uint8_t piccoPowerButtonMode = PICCO_POWER_PRESS;
   // Aurora defaults: the key is Back (the left-edge swipe misfires from page
   // taps), Home stays one double-tap or a bottom-edge swipe away, and a hold
   // opens the control center.
@@ -392,7 +395,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t keyG46LongAction = BTN_ACT_NONE;
   uint8_t keyG47ShortAction = BTN_ACT_NONE;
   uint8_t keyG47LongAction = BTN_ACT_NONE;
-  uint8_t pwrBtnLongAction = BTN_ACT_SLEEP;
+  uint8_t pwrBtnLongAction = BoardConfig::isPicco() ? BTN_ACT_POWER_OFF : BTN_ACT_SLEEP;
   // Control center contents (ControlCenterSettingsActivity). One flag per
   // quick-setting tile; the frontlight row is not listed because it is the
   // panel's reason for existing — with every tile off the panel is still the
@@ -460,8 +463,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Long-press Confirm function in EPUB reader (cycles through LONG_PRESS_MENU_FUNCTION values).
   // Defaults to Disabled so shortcut-based bookmark toggling remains opt-in.
   uint8_t longPressMenuFunction = LP_MENU_DISABLED;
-  // UI Theme
-  uint8_t uiTheme = LYRA;
+  uint8_t homeLibraryStyle = HOME_LIBRARY_LIST;
   // Sunlight fading compensation
   uint8_t fadingFix = 0;
 
@@ -486,15 +488,25 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t readerMenuStyle = READER_MENU_LIST;
   // Drop Caps - enlarged decorative initial on the first paragraph of each chapter
   uint8_t dropCapsEnabled = 1;
+  uint8_t dropCapSize = 1;  // 2, 3, or 4 lines
+  // Drop-cap glyph size as a percentage of the size that fills the spanned lines.
+  static constexpr uint8_t DROP_CAP_FONT_SCALE_MIN = 50;
+  static constexpr uint8_t DROP_CAP_FONT_SCALE_MAX = 200;
+  static constexpr uint8_t DROP_CAP_FONT_SCALE_STEP = 10;
+  uint8_t dropCapFontScale = 100;
+  uint8_t getDropCapLines() const {
+    return 2 + dropCapSize;
+  }
   // Small Caps - render the first line of each chapter's opening paragraph in all-caps
   uint8_t smallCapsFirstLine = 0;
   // SD card font family name (empty = use built-in fontFamily)
-  char sdFontFamilyName[32] = "";
+  static constexpr size_t SD_FONT_NAME_BYTES = FREEINK_DEVICE_PICCO ? 128 : 32;
+  char sdFontFamilyName[SD_FONT_NAME_BYTES] = "";
   // Dictionary folder name under /dictionaries (empty = no dictionary)
   char dictionaryName[32] = "";
   // Drop-cap font family name, loaded from the standalone /.dropcap folder on the
   // SD card. Empty = no dedicated face (integer-scale the body glyph instead).
-  char dropCapFontName[32] = "";
+  char dropCapFontName[SD_FONT_NAME_BYTES] = "";
   // Save successful dictionary lookups to vocabulary history (default off).
   uint8_t vocabularyHistoryEnabled = 0;
   // Master switch for all SD-card plugin discovery/execution. New installs keep
@@ -525,8 +537,11 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Master reader-touch toggle on boards with a touch controller.
   uint8_t touchReaderControls = TOUCH_READER_ON;
   // Which gestures turn the page in each direction (PAGE_TURN_GESTURE).
-  uint8_t pageTurnGesture = SWIPE_ONLY;
-  uint8_t previousPageGesture = SWIPE_ONLY;
+  uint8_t pageTurnGesture = BoardConfig::isPicco() ? TAP_ONLY : SWIPE_ONLY;
+  uint8_t previousPageGesture = pageTurnGesture;
+#if FREEINK_DEVICE_PICCO
+  reader_touch_zones::Layout piccoTouchZones = reader_touch_zones::DEFAULTS;
+#endif
   // Flip the master reader-touch toggle, for the control center tile and the
   // "Touch On/Off" button action. Only this setting is touched -- nothing
   // lower-level -- so the control center's own gestures keep working while it
@@ -552,7 +567,6 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   enum SLIDE_SWITCH_ACTION : uint8_t {
     SLIDE_SWITCH_FRONTLIGHT = 0,
     SLIDE_SWITCH_NIGHT_MODE = 1,
-    SLIDE_SWITCH_TOUCH_CONTROLS = 2,
   };
   uint8_t slideSwitchAction = SLIDE_SWITCH_FRONTLIGHT;
   // Language setting (Language enum index, default 0 = EN)
@@ -578,10 +592,11 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   SdFontIdResolver sdFontIdResolver = nullptr;
   void* sdFontResolverCtx = nullptr;
 
-  // Every board offers a power double-click action except those whose power
-  // button is also Confirm.
+  // Picco keeps its factory-style power behavior. Shared Power/Confirm keys
+  // also cannot use a double-click shortcut.
   static bool hasPowerDoubleClick() {
-    return BoardConfig::ACTIVE.inputStyle != BoardConfig::InputStyle::DigitalConfirmPowerHold;
+    return !BoardConfig::isPicco() &&
+           BoardConfig::ACTIVE.inputStyle != BoardConfig::InputStyle::DigitalConfirmPowerHold;
   }
   // Frontlight toggle where it shipped enabled; off elsewhere, so a single
   // click has no double-click wait unless the user picks an action.
@@ -589,15 +604,17 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     return (BoardConfig::isX4Pro() || BoardConfig::isEegoA4()) ? PWR_FRONTLIGHT : IGNORE;
   }
   uint16_t getPowerButtonDuration() const {
+    // Both Picco power paths use the same threshold to distinguish press from hold.
+    if (BoardConfig::isPicco()) return 1500;
     if (shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP) return 10;
     // EEGO A4: the hold must last 400 ms longer.
     return PowerButtonInput::LONG_PRESS_MS + (BoardConfig::isEegoA4() ? 400 : 0);
   }
 
   // Front (bottom) hint row is shown in both FRONT_ONLY and FRONT_AND_EDGE modes.
-  bool showFrontButtonHints() const { return showButtonHints != BUTTON_HINTS_OFF; }
+  bool showFrontButtonHints() const { return !BoardConfig::isPicco() && showButtonHints != BUTTON_HINTS_OFF; }
   // Side/edge Up/Down hints are shown only in FRONT_AND_EDGE mode.
-  bool showEdgeButtonHints() const { return showButtonHints == BUTTON_HINTS_FRONT_AND_EDGE; }
+  bool showEdgeButtonHints() const { return !BoardConfig::isPicco() && showButtonHints == BUTTON_HINTS_FRONT_AND_EDGE; }
   int getReaderFontId() const;
 
   // Drop the SD font selection and fall back to the built-in family. The reader

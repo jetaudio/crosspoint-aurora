@@ -1,8 +1,8 @@
 #pragma once
 
+#include <BoardConfig.h>
 #include <Epub/blocks/TextBlock.h>
 #include <HalStorage.h>  // HalFile (kept open for streamed TTFs)
-#include <SdCardFontManager.h>
 #include <SdCardFontRegistry.h>
 #include <VectorFontSupport.h>
 
@@ -19,7 +19,8 @@
 class GfxRenderer;
 class TtfEpdFont;
 
-/// Facade that owns the SD card font registry, manager, and resolver logic.
+/// Facade that owns the SD card font registry, the loaded TrueType faces, and
+/// the resolver logic. SD fonts are TrueType/OpenType only.
 /// Hides implementation details behind a single begin() + ensureLoaded() API.
 class SdCardFontSystem {
  public:
@@ -45,9 +46,14 @@ class SdCardFontSystem {
   /// Non-const access to the registry (for FontInstaller).
   SdCardFontRegistry& registry() { return registry_; }
 
-  /// Access the standalone drop-cap font registry (for the settings UI to
-  /// enumerate the fonts installed under /.dropcap).
-  const SdCardFontRegistry& dropCapRegistry() const { return dropCapRegistry_; }
+  /// Families a drop cap can be drawn from: every installed family (for the
+  /// settings UI).
+  const SdCardFontRegistry& dropCapRegistry() const { return registry_; }
+
+#if FREEINK_DEVICE_PICCO
+  bool hasReaderTtf() const { return ttfFontId_ != 0; }
+  void releaseForUsbDrive(GfxRenderer& renderer);
+#endif
 
   /// Load a specific drop-cap family for live preview, ignoring the saved
   /// selection and the dropCapsEnabled toggle so the font-picker can show the
@@ -65,28 +71,20 @@ class SdCardFontSystem {
   void refreshIfDirty() {
     if (registryDirty_.exchange(false, std::memory_order_acquire)) {
       registry_.discover();
-      dropCapRegistry_.discoverDropCaps();
+      fontSourcesDirty_.store(true, std::memory_order_release);
     }
   }
 
  private:
-  // Load the active SD family at the built-in UI point sizes and register each
-  // as a size-matched script fallback for the corresponding UI font, so book
-  // titles/list rows in scripts the built-ins lack (CJK, Greek, Cyrillic, ...)
-  // render at the same size as the surrounding Latin UI text. No-op when no SD
-  // family is loaded. Safe to call repeatedly (sizes already loaded are
-  // reused).
-  void setupUiFallbacks(GfxRenderer& renderer);
   // Keep the selected drop-cap face loaded in step with the reader's size
-  // setting. The face is chosen by SETTINGS.dropCapFontName from the standalone
-  // /.dropcap registry (independent of the body-font selection) and loaded into a
-  // dedicated manager so the enlarged chapter initial renders from a real large
-  // glyph instead of an integer-scaled body glyph. No-op when drop caps are
-  // disabled, no font is selected, or the font isn't on the card.
+  // setting. The face is chosen by SETTINGS.dropCapFontName (independent of the
+  // body-font selection) and loaded as its own TrueType face so the enlarged
+  // chapter initial renders from a real large glyph instead of an integer-scaled
+  // body glyph. No-op when drop caps are disabled or the font isn't on the card.
   void ensureDropCapLoaded(GfxRenderer& renderer);
 
-  // Load the named drop-cap family into dropCapManager_ at the reader's ordinal
-  // size and publish its id on the renderer (0 when name is empty/not found).
+  // Load the named drop-cap family at the drop-cap size and publish its id on
+  // the renderer (0 when name is empty/not found).
   // Shared by ensureDropCapLoaded (toggle-aware) and previewDropCap (direct).
   int loadDropCapFamily(GfxRenderer& renderer, const char* familyName);
 
@@ -100,7 +98,7 @@ class SdCardFontSystem {
   void unloadTtf(GfxRenderer& renderer);
   // Register the loaded TTF at each built-in UI size as a script fallback, so UI
   // text (book titles, list rows, menus, status bar) in scripts the built-in
-  // fonts lack renders in the chosen TTF. Mirrors setupUiFallbacks for .cpfont.
+  // fonts lack renders in the chosen TTF.
   void setupTtfUiFallbacks(GfxRenderer& renderer);
   // Open one style source file (resident if small, streamed if large) into
   // ttfSources_[style]. Returns false on open/read failure.
@@ -119,24 +117,16 @@ class SdCardFontSystem {
   // eviction or a reboot. Least recently used variants are evicted at the caps below.
   int resolveVariant(int fontId, float scale);
   bool loadVariant(int fontId);
-  bool loadCpfontVariant(const SdCardFontFamilyInfo& family, uint8_t pointSize, int fontId);
-  void unloadCpfonts(GfxRenderer& renderer);
   static int variantFontId(int readerFontId, uint8_t pointSize);
 
-  struct CpfontVariant {
-    int fontId;
-    uint32_t lastUse;
-  };
-  static constexpr size_t MAX_CPFONT_VARIANTS = TextBlock::MAX_WORD_FONTS + 2;  // Inline, block, and drop-cap fonts.
-  std::vector<CpfontVariant> cpfontVariants_;
   uint32_t variantClock_ = 0;
   GfxRenderer* renderer_ = nullptr;
 
   SdCardFontRegistry registry_;
-  SdCardFontRegistry dropCapRegistry_;
-  SdCardFontManager manager_;
-  SdCardFontManager dropCapManager_;
   std::atomic<bool> registryDirty_{false};
+  // Set with registryDirty_ when the web UI re-scans first, so the next
+  // ensureLoaded() still reopens the (possibly replaced) font files.
+  std::atomic<bool> fontSourcesDirty_{false};
 
 #if CROSSPOINT_VECTOR_FONTS
   // One style source file. SMALL files are read fully into `bytes` (resident,
@@ -156,6 +146,12 @@ class SdCardFontSystem {
   std::unique_ptr<TtfEpdFont> ttf_;
   // Up to 4 style sources: 0=regular (required), 1=bold, 2=italic, 3=bold-italic.
   TtfSource ttfSources_[4];
+  // Drop-cap face: one streamed regular file, rendered at drop-cap size.
+  int loadTtfDropCap(GfxRenderer& renderer, const char* name);
+  HalFile dropCapTtfFile_;
+  std::unique_ptr<TtfEpdFont> dropCapTtf_;
+  std::string dropCapTtfFamily_;
+  int dropCapTtfId_ = 0;
   std::string ttfFamily_;     // loaded vector family name ("" = none)
   int ttfFontId_ = 0;         // renderer font id for ttf_ (0 = none)
   uint8_t ttfPointSize_ = 0;  // size ttf_ was built at

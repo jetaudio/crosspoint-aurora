@@ -1,9 +1,11 @@
 #include "SettingsCategoryActivity.h"
 
+#include <BlePageTurner.h>
 #include <BoardConfig.h>
 #include <GfxRenderer.h>
 #include <HalClock.h>
 #include <HalDisplay.h>
+#include <HalFrontlight.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <WiFi.h>
@@ -14,12 +16,12 @@
 
 #include "AboutActivity.h"
 #include "BatteryMonitorActivity.h"
+#include "BleSettingsActivity.h"
 #include "ButtonRemapActivity.h"
 #include "ClearCacheActivity.h"
 #include "ClockSettingsActivity.h"
 #include "ControlCenterSettingsActivity.h"
-#include "DropCapFontSelectionActivity.h"
-#include "FontDownloadActivity.h"
+#include "FontPickerActivity.h"
 #include "HomeButtonSettingsActivity.h"
 #include "KOReaderSettingsActivity.h"
 #include "KeyActionsSettingsActivity.h"
@@ -28,14 +30,17 @@
 #include "MappedInputManager.h"
 #include "OpdsServerListActivity.h"
 #include "OtaUpdateActivity.h"
+#include "ReaderTouchZonesActivity.h"
 #include "SdCardFontSystem.h"
 #include "SdFirmwareUpdateActivity.h"
 #include "SettingsList.h"
 #include "SilentRestart.h"
 #include "StatusBarSettingsActivity.h"
 #include "TextSettingsActivity.h"
+#include "activities/ActivityManager.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/plugins/PluginCatalogActivity.h"
+#include "activities/util/FrontlightPanelActivity.h"
 #include "activities/util/IntervalSelectionActivity.h"
 #include "components/UITheme.h"
 #include "util/ScreenOrientation.h"
@@ -54,9 +59,9 @@ struct Section {
   std::span<const StrId> rows;
 };
 
-constexpr StrId kDisplayLook[] = {StrId::STR_UI_THEME, StrId::STR_SYSTEM_FONT, StrId::STR_NIGHT_MODE,
+constexpr StrId kDisplayLook[] = {StrId::STR_LIBRARY_STYLE, StrId::STR_SYSTEM_FONT, StrId::STR_NIGHT_MODE,
                                   StrId::STR_ORIENTATION, StrId::STR_HIDE_BATTERY};
-constexpr StrId kDisplayPanel[] = {StrId::STR_REFRESH_FREQ, StrId::STR_SUNLIGHT_FADING_FIX,
+constexpr StrId kDisplayPanel[] = {StrId::STR_REFRESH_FREQ, StrId::STR_SUNLIGHT_FADING_FIX, StrId::STR_FRONTLIGHT,
                                    StrId::STR_RESTORE_LIGHT_ON_WAKE, StrId::STR_CUSTOMISE_CONTROL_CENTER};
 constexpr StrId kDisplaySleep[] = {StrId::STR_SLEEP_SCREEN, StrId::STR_SLEEP_COVER_MODE, StrId::STR_SLEEP_COVER_FILTER,
                                    StrId::STR_QUICK_RESUME_TIMEOUT};
@@ -64,19 +69,30 @@ constexpr Section kDisplaySections[] = {{StrId::STR_SEC_APPEARANCE, kDisplayLook
                                         {StrId::STR_SEC_EINK_PANEL, kDisplayPanel},
                                         {StrId::STR_SLEEP_SCREEN, kDisplaySleep}};
 
-constexpr StrId kReaderText[] = {StrId::STR_TEXT_SETTINGS, StrId::STR_MANAGE_FONTS, StrId::STR_DROP_CAPS,
-                                 StrId::STR_DROP_CAP_FONT, StrId::STR_SMALL_CAPS};
-constexpr StrId kReaderPage[] = {StrId::STR_IMAGES, StrId::STR_READER_MENU_STYLE, StrId::STR_CUSTOMISE_STATUS_BAR};
-constexpr Section kReaderSections[] = {{StrId::STR_SEC_TEXT, kReaderText}, {StrId::STR_SEC_PAGE, kReaderPage}};
+// The Reader page reads top to bottom the way a book is set up: the face, how a
+// chapter opens, what the page carries besides text, then the dictionary. The
+// spacing and alignment rows, which want the live preview, sit one level down
+// behind Text Settings.
+constexpr StrId kReaderText[] = {StrId::STR_FONT, StrId::STR_TEXT_SETTINGS};
+constexpr StrId kReaderChapter[] = {StrId::STR_DROP_CAPS, StrId::STR_DROP_CAP_FONT, StrId::STR_DROP_CAP_SIZE,
+                                    StrId::STR_DROP_CAP_FONT_SIZE, StrId::STR_SMALL_CAPS};
+constexpr StrId kReaderPage[] = {StrId::STR_ORIENTATION,        StrId::STR_EMBEDDED_STYLE,
+                                 StrId::STR_IMAGES,             StrId::STR_FOCUS_READING,
+                                 StrId::STR_CUSTOMISE_STATUS_BAR, StrId::STR_READER_MENU_STYLE};
+constexpr StrId kReaderDictionary[] = {StrId::STR_DICTIONARY, StrId::STR_SAVE_VOCABULARY_LOOKUPS};
+constexpr Section kReaderSections[] = {{StrId::STR_SEC_TEXT, kReaderText},
+                                       {StrId::STR_SEC_CHAPTER_OPENINGS, kReaderChapter},
+                                       {StrId::STR_SEC_PAGE, kReaderPage},
+                                       {StrId::STR_DICTIONARY, kReaderDictionary}};
 
-constexpr StrId kControlsTouch[] = {StrId::STR_TOUCH_READER_CONTROLS, StrId::STR_NEXT_PAGE_GESTURE,
-                                    StrId::STR_PREV_PAGE_GESTURE, StrId::STR_SHOW_READER_MENU,
-                                    StrId::STR_TILT_PAGE_TURN};
-constexpr StrId kControlsButtons[] = {StrId::STR_REMAP_FRONT_BUTTONS,          StrId::STR_SIDE_BTN_LAYOUT,
-                                      StrId::STR_FRONT_BTN_FOLLOW_ORIENTATION, StrId::STR_SHOW_BUTTON_HINTS,
-                                      StrId::STR_LONG_PRESS_BEHAVIOR,          StrId::STR_LONG_PRESS_MENU,
-                                      StrId::STR_BACK_SHORT_TO_FILE_BROWSER,   StrId::STR_PWR_BTN_FOOTNOTE_BACK,
-                                      StrId::STR_DBL_CLICK_PWR_LIGHT,          StrId::STR_SEC_KEY_ACTIONS};
+constexpr StrId kControlsTouch[] = {StrId::STR_TOUCH_ZONES,       StrId::STR_TOUCH_READER_CONTROLS,
+                                    StrId::STR_NEXT_PAGE_GESTURE, StrId::STR_PREV_PAGE_GESTURE,
+                                    StrId::STR_SHOW_READER_MENU,  StrId::STR_TILT_PAGE_TURN};
+constexpr StrId kControlsButtons[] = {
+    StrId::STR_REMAP_FRONT_BUTTONS,        StrId::STR_SIDE_BTN_LAYOUT,       StrId::STR_FRONT_BTN_FOLLOW_ORIENTATION,
+    StrId::STR_SHOW_BUTTON_HINTS,          StrId::STR_LONG_PRESS_BEHAVIOR,   StrId::STR_LONG_PRESS_MENU,
+    StrId::STR_BACK_SHORT_TO_FILE_BROWSER, StrId::STR_PWR_BTN_FOOTNOTE_BACK, StrId::STR_SLIDE_SWITCH,
+    StrId::STR_POWER_DOUBLE_CLICK,         StrId::STR_SEC_KEY_ACTIONS};
 constexpr Section kControlsSections[] = {{StrId::STR_SEC_TOUCH, kControlsTouch},
                                          {StrId::STR_SEC_BUTTONS, kControlsButtons}};
 
@@ -85,8 +101,8 @@ constexpr StrId kSystemPower[] = {StrId::STR_TIME_TO_SLEEP, StrId::STR_TIMEOUT_A
 constexpr StrId kSystemLibrary[] = {StrId::STR_SHOW_HIDDEN_FILES, StrId::STR_LIBRARY_USE_METADATA,
                                     StrId::STR_REMOVE_READ_FROM_RECENTS, StrId::STR_MOVE_FINISHED_TO_READ,
                                     StrId::STR_CLEAR_READING_CACHE};
-constexpr StrId kSystemConnect[] = {StrId::STR_WIFI_NETWORKS, StrId::STR_KOREADER_SYNC, StrId::STR_OPDS_SERVERS,
-                                    StrId::STR_CLOCK};
+constexpr StrId kSystemConnect[] = {StrId::STR_WIFI_NETWORKS,  StrId::STR_KOREADER_SYNC, StrId::STR_OPDS_SERVERS,
+                                    StrId::STR_BT_PAGE_TURNER, StrId::STR_USB_DRIVE,     StrId::STR_CLOCK};
 constexpr StrId kSystemDevice[] = {StrId::STR_LANGUAGE, StrId::STR_KEYBOARD_LAYOUTS, StrId::STR_CHECK_UPDATES,
                                    StrId::STR_SD_FIRMWARE_UPDATE, StrId::STR_ABOUT};
 constexpr Section kSystemSections[] = {{StrId::STR_SEC_POWER, kSystemPower},
@@ -153,15 +169,27 @@ std::vector<SettingInfo> collectSettings(const Category category) {
         }
         break;
       case Category::Reader:
+        // Night mode is the same setting Display already shows; one place is enough.
+        if (setting.valuePtr == &CrossPointSettings::screenInverted) continue;
         // Rows folded into the Text Settings screen stay in the shared list for
-        // the web settings API only. Night mode is the same setting Display
-        // already shows; one place is enough.
-        if (setting.inTextSettings || setting.valuePtr == &CrossPointSettings::screenInverted) continue;
+        // the web settings API; this page keeps the chapter-opening and per-book
+        // ones, and the drop-cap details only while drop caps are on.
+        if (setting.inTextSettings) {
+          const bool dropCapDetail = setting.nameId == StrId::STR_DROP_CAP_FONT ||
+                                     setting.nameId == StrId::STR_DROP_CAP_SIZE ||
+                                     setting.nameId == StrId::STR_DROP_CAP_FONT_SIZE;
+          const bool shown = setting.nameId == StrId::STR_DROP_CAPS || setting.nameId == StrId::STR_SMALL_CAPS ||
+                             setting.nameId == StrId::STR_EMBEDDED_STYLE ||
+                             setting.nameId == StrId::STR_FOCUS_READING ||
+                             (dropCapDetail && SETTINGS.dropCapsEnabled);
+          if (!shown) continue;
+        }
         break;
       case Category::Controls:
         if (BoardConfig::hasHomeKey() && setting.valuePtr == &CrossPointSettings::longPressMenuFunction) continue;
         if (setting.valuePtr == &CrossPointSettings::pwrBtnFootnoteBack &&
-            SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::FOOTNOTES) {
+            SETTINGS.shortPwrBtn != CrossPointSettings::FOOTNOTES &&
+            !(CrossPointSettings::hasPowerDoubleClick() && SETTINGS.doublePwrBtn == CrossPointSettings::FOOTNOTES)) {
           continue;
         }
         // The per-key tap/hold pickers live on their own screen (one row below
@@ -176,20 +204,27 @@ std::vector<SettingInfo> collectSettings(const Category category) {
 
   switch (category) {
     case Category::Display:
+      if (BoardConfig::isPicco() && Frontlight.present()) {
+        out.push_back(SettingInfo::Action(StrId::STR_FRONTLIGHT, SettingAction::AdjustFrontlight));
+      }
       // The control center is display chrome, reachable on every board (top-edge
       // swipe, status-bar tap, or a key bound to it), so the row is not touch-gated.
       out.push_back(SettingInfo::Action(StrId::STR_CUSTOMISE_CONTROL_CENTER, SettingAction::CustomiseControlCenter));
       break;
     case Category::Reader:
+      out.push_back(SettingInfo::Action(StrId::STR_FONT, SettingAction::ReaderFont));
       out.push_back(SettingInfo::Action(StrId::STR_TEXT_SETTINGS, SettingAction::TextSettings));
-      out.push_back(SettingInfo::Action(StrId::STR_MANAGE_FONTS, SettingAction::DownloadFonts));
       out.push_back(SettingInfo::Action(StrId::STR_CUSTOMISE_STATUS_BAR, SettingAction::CustomiseStatusBar));
       break;
     case Category::Controls:
       if (!BoardConfig::hasTouch()) {
         out.push_back(SettingInfo::Action(StrId::STR_REMAP_FRONT_BUTTONS, SettingAction::RemapFrontButtons));
       }
-      out.push_back(SettingInfo::Action(StrId::STR_SEC_KEY_ACTIONS, SettingAction::KeyActions));
+      if (BoardConfig::isPicco()) {
+        out.push_back(SettingInfo::Action(StrId::STR_TOUCH_ZONES, SettingAction::ReaderTouchZones));
+      } else {
+        out.push_back(SettingInfo::Action(StrId::STR_SEC_KEY_ACTIONS, SettingAction::KeyActions));
+      }
       break;
     case Category::System:
       out.push_back(SettingInfo::Action(StrId::STR_WIFI_NETWORKS, SettingAction::Network));
@@ -201,10 +236,17 @@ std::vector<SettingInfo> collectSettings(const Category category) {
       out.push_back(SettingInfo::Action(StrId::STR_OPDS_SERVERS, SettingAction::OPDSBrowser));
       out.push_back(SettingInfo::Action(StrId::STR_BATTERY_MONITOR, SettingAction::BatteryMonitor));
       out.push_back(SettingInfo::Action(StrId::STR_CLEAR_READING_CACHE, SettingAction::ClearCache));
-      // OTA fetches this board's own release asset; boards whose asset isn't
-      // published yet just report no update available.
-      out.push_back(SettingInfo::Action(StrId::STR_CHECK_UPDATES, SettingAction::CheckForUpdates));
-      out.push_back(SettingInfo::Action(StrId::STR_SD_FIRMWARE_UPDATE, SettingAction::SdFirmwareUpdate));
+      if (BoardConfig::isPicco()) {
+        if (bleturner::status().compiledIn) {
+          out.push_back(SettingInfo::Action(StrId::STR_BT_PAGE_TURNER, SettingAction::Bluetooth));
+        }
+#if FREEINK_CAP_USB_MSC
+        out.push_back(SettingInfo::Action(StrId::STR_USB_DRIVE, SettingAction::UsbDrive));
+#endif
+      } else {
+        out.push_back(SettingInfo::Action(StrId::STR_CHECK_UPDATES, SettingAction::CheckForUpdates));
+        out.push_back(SettingInfo::Action(StrId::STR_SD_FIRMWARE_UPDATE, SettingAction::SdFirmwareUpdate));
+      }
       out.push_back(SettingInfo::Action(StrId::STR_PLUGINS, SettingAction::Plugins));
       out.push_back(SettingInfo::Action(StrId::STR_KEYBOARD_LAYOUTS, SettingAction::KeyboardLayouts));
       out.push_back(SettingInfo::Action(StrId::STR_ABOUT, SettingAction::About));
@@ -218,7 +260,7 @@ std::vector<SettingInfo> collectSettings(const Category category) {
 // rather than flipping the value in place: those rows end in "›".
 bool opensSomething(const SettingInfo& setting) {
   if (setting.type == SettingType::ACTION || setting.nameId == StrId::STR_TIME_TO_SLEEP ||
-      setting.nameId == StrId::STR_DROP_CAP_FONT) {
+      setting.nameId == StrId::STR_DROP_CAP_FONT || setting.nameId == StrId::STR_DROP_CAP_FONT_SIZE) {
     return true;
   }
   if (setting.type != SettingType::ENUM) return false;
@@ -249,6 +291,8 @@ void SettingsCategoryActivity::rebuildRows() {
   std::vector<SettingInfo> pool = collectSettings(category);
   std::vector<bool> placed(pool.size(), false);
 
+  RenderLock lock(*this);
+  closeRouting();
   settings_.clear();
   rowSection_.clear();
   // Stable placement: each section takes its named rows in its own order;
@@ -382,13 +426,32 @@ void SettingsCategoryActivity::activateSetting(const SettingInfo& setting) {
     openSleepTimeoutPicker();
     return;
   }
+#if FREEINK_DEVICE_PICCO
+  if (setting.nameId == StrId::STR_DROP_CAP_FONT_SIZE) {
+    // A percentage is picked from a list, not stepped through one tap at a time.
+    constexpr int minScale = CrossPointSettings::DROP_CAP_FONT_SCALE_MIN;
+    constexpr int maxScale = CrossPointSettings::DROP_CAP_FONT_SCALE_MAX;
+    constexpr int step = CrossPointSettings::DROP_CAP_FONT_SCALE_STEP;
+    std::vector<std::string> options;
+    options.reserve((maxScale - minScale) / step + 1);
+    for (int scale = minScale; scale <= maxScale; scale += step) options.push_back(std::to_string(scale) + "%");
+    const int cur = (std::clamp<int>(SETTINGS.dropCapFontScale, minScale, maxScale) - minScale + step / 2) / step;
+    optionPopup.show(StrId::STR_DROP_CAP_FONT_SIZE, options, cur, [this](int idx) {
+      SETTINGS.dropCapFontScale = static_cast<uint8_t>(CrossPointSettings::DROP_CAP_FONT_SCALE_MIN +
+                                                       idx * CrossPointSettings::DROP_CAP_FONT_SCALE_STEP);
+      SETTINGS.saveToFile();
+      rebuildRows();
+    });
+    return;
+  }
+#endif
 
   if (setting.type == SettingType::TOGGLE && setting.valuePtr != nullptr) {
     SETTINGS.*(setting.valuePtr) = !(SETTINGS.*(setting.valuePtr));
   } else if (setting.type == SettingType::ENUM && setting.valuePtr != nullptr) {
     const uint8_t currentValue = SETTINGS.*(setting.valuePtr);
     const auto enumLabels = setting.enumLabels();
-    if (enumLabels.size() > 2) {
+    if (enumLabels.size() > 2 || setting.valuePtr == &CrossPointSettings::piccoPowerButtonMode) {
       const auto valuePtr = setting.valuePtr;
       optionPopup.show(setting.nameId, enumLabels.data(), static_cast<int>(enumLabels.size()), currentValue,
                        [this, valuePtr, sleepScreenChanged, quickResumeTimeoutChanged](int idx) {
@@ -405,11 +468,9 @@ void SettingsCategoryActivity::activateSetting(const SettingInfo& setting) {
     if (setting.nameId == StrId::STR_DROP_CAP_FONT) {
       // The drop-cap font picker (preview + list) instead of cycling.
       startActivityForResult(
-          std::make_unique<DropCapFontSelectionActivity>(renderer, mappedInput, &sdFontSystem.dropCapRegistry()),
-          [this](const ActivityResult&) {
-            SETTINGS.saveToFile();
-            rebuildRows();
-          });
+          std::make_unique<FontPickerActivity>(renderer, mappedInput, &sdFontSystem.dropCapRegistry(),
+                                               FontPickerActivity::Mode::DropCap),
+          [this](const ActivityResult&) { rebuildRows(); });
       return;
     }
     const uint8_t totalValues = setting.enumStringValues.empty()
@@ -454,6 +515,9 @@ void SettingsCategoryActivity::activateSetting(const SettingInfo& setting) {
     };
 
     switch (setting.action) {
+      case SettingAction::ReaderTouchZones:
+        openReaderTouchZones(renderer, mappedInput);
+        return;
       case SettingAction::HomeButton:
         if (auto activity = makeUniqueNoThrow<HomeButtonSettingsActivity>(renderer, mappedInput)) {
           startActivityForResult(std::move(activity), resultHandler);
@@ -508,6 +572,15 @@ void SettingsCategoryActivity::activateSetting(const SettingInfo& setting) {
         });
         break;
       }
+      case SettingAction::Bluetooth:
+        startActivityForResult(std::make_unique<BleSettingsActivity>(renderer, mappedInput), resultHandler);
+        break;
+      case SettingAction::AdjustFrontlight:
+        startActivityForResult(std::make_unique<FrontlightPanelActivity>(renderer, mappedInput), resultHandler);
+        break;
+      case SettingAction::UsbDrive:
+        activityManager.goToUsbDrive();
+        break;
       case SettingAction::BatteryMonitor:
         startActivityForResult(std::make_unique<BatteryMonitorActivity>(renderer, mappedInput), resultHandler);
         break;
@@ -520,12 +593,13 @@ void SettingsCategoryActivity::activateSetting(const SettingInfo& setting) {
       case SettingAction::SdFirmwareUpdate:
         startActivityForResult(std::make_unique<SdFirmwareUpdateActivity>(renderer, mappedInput), resultHandler);
         break;
-      case SettingAction::DownloadFonts:
-        startActivityForResult(std::make_unique<FontDownloadActivity>(renderer, mappedInput), rebuildHandler);
+      case SettingAction::ReaderFont:
+        startActivityForResult(std::make_unique<FontPickerActivity>(renderer, mappedInput, &sdFontSystem.registry(),
+                                                                    FontPickerActivity::Mode::Reading),
+                               rebuildHandler);
         break;
       case SettingAction::TextSettings:
-        startActivityForResult(std::make_unique<TextSettingsActivity>(renderer, mappedInput, &sdFontSystem.registry(),
-                                                                      TextSettingsActivity::Tab::Family),
+        startActivityForResult(std::make_unique<TextSettingsActivity>(renderer, mappedInput, &sdFontSystem.registry()),
                                rebuildHandler);
         break;
       case SettingAction::Language:
@@ -559,25 +633,21 @@ void SettingsCategoryActivity::activateSetting(const SettingInfo& setting) {
   }
 
   syncQuickResumeTimeoutForSleepScreen(sleepScreenChanged, quickResumeTimeoutChanged);
+  const auto valuePtr = setting.valuePtr;
   SETTINGS.saveToFile();
   rebuildRows();
-  applyUiSettingChange(setting.valuePtr);
+  applyUiSettingChange(valuePtr);
 }
 
 void SettingsCategoryActivity::applyUiSettingChange(uint8_t CrossPointSettings::* valuePtr) {
   if (valuePtr == &CrossPointSettings::orientation) {
     // Turn the screen under the user's finger: this page is drawn the new way
     // up, which needs a full refresh and a rebuilt interaction table.
+    RenderLock lock(*this);
     applyScreenOrientation(renderer);
     renderer.promoteNextRefresh(HalDisplay::FULL_REFRESH);
     resetUi();
     return;
-  }
-  if (valuePtr == &CrossPointSettings::uiTheme) {
-    // Theme changes take effect on this screen: reload and re-derive tokens so
-    // the next repaint is in the new look.
-    UITheme::getInstance().reload();
-    resetUi();
   }
 }
 
@@ -622,6 +692,17 @@ void SettingsCategoryActivity::openSleepTimeoutPicker() {
 
 std::string SettingsCategoryActivity::settingValueText(const SettingInfo& setting) {
   if (setting.action == SettingAction::HomeButton) return tr(STR_CONFIGURE);
+  if (setting.action == SettingAction::ReaderFont) {
+    // What the row leads to, at a glance: the reading face and its size.
+    const char* family =
+        SETTINGS.sdFontFamilyName[0] != ' '
+            ? SETTINGS.sdFontFamilyName
+            : (CrossPointSettings::readerBuiltinFontCount() ? I18N.get(StrId::STR_NOTO_SANS) : "");
+    if (family[0] == ' ') return "";
+    char summary[64];
+    snprintf(summary, sizeof(summary), "%s, %u pt", family, static_cast<unsigned>(SETTINGS.fontPointSize));
+    return summary;
+  }
   if (setting.type == SettingType::TOGGLE && setting.valuePtr != nullptr) {
     return SETTINGS.*(setting.valuePtr) ? tr(STR_STATE_ON) : tr(STR_STATE_OFF);
   }
@@ -651,6 +732,7 @@ std::string SettingsCategoryActivity::settingValueText(const SettingInfo& settin
                static_cast<unsigned int>(SETTINGS.*(setting.valuePtr)));
       return valueBuffer;
     }
+    if (setting.nameId == StrId::STR_DROP_CAP_FONT_SIZE) return std::to_string(SETTINGS.*(setting.valuePtr)) + "%";
     return std::to_string(SETTINGS.*(setting.valuePtr));
   }
   return "";

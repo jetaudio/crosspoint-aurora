@@ -48,8 +48,6 @@ class EpubReaderActivity final : public ReaderActivity {
   bool showBookmarkMessage = false;
   bool showDictionaryMessage = false;
   unsigned long dictionaryMessageTime = 0UL;
-  bool showFontDamagedMessage = false;
-  unsigned long fontDamagedMessageTime = 0UL;
   bool showClippingMessage = false;
   StrId clippingMessage = StrId::STR_CLIPPING_SAVED;
   unsigned long clippingMessageTime = 0UL;
@@ -61,6 +59,10 @@ class EpubReaderActivity final : public ReaderActivity {
   bool bookmarkRemoved = false;
   std::vector<BookmarkEntry> cachedBookmarks;
   bool recentsEntryRemoved = false;
+  // The book is on the hidden-from-library list (finished, with the clear-read
+  // setting on); shelfStateChecked says the list was consulted this session.
+  bool hiddenFromLibrary = false;
+  bool shelfStateChecked = false;
   unsigned long bookmarkMessageTime = 0UL;
   bool pendingReadFolderMove = false;
 

@@ -10,11 +10,26 @@ settings_header = (ROOT / "src/CrossPointSettings.h").read_text()
 power_actions = "enum SHORT_PWRBTN {" + settings_header.split(
     "enum SHORT_PWRBTN {", 1
 )[1].split("};", 1)[0] + "};"
+button_action_signature = "enum BUTTON_ACTION {"
+button_actions = button_action_signature + settings_header.split(button_action_signature, 1)[1].split("};", 1)[0] + "};"
+short_action_default = next(line for line in settings_header.splitlines() if "uint8_t shortPwrBtn =" in line)
+hold_action_default = next(line for line in settings_header.splitlines() if "uint8_t pwrBtnLongAction =" in line)
+picco_mode_definition = "\n".join(
+    line for line in settings_header.splitlines()
+    if "enum PICCO_POWER_BUTTON_MODE " in line or "uint8_t piccoPowerButtonMode =" in line
+)
+double_click_signature = "  static bool hasPowerDoubleClick() {"
+double_click_support = (double_click_signature + settings_header.split(double_click_signature, 1)[1]
+                        .split("\n  }", 1)[0] + "\n  }")
+duration_signature = "  uint16_t getPowerButtonDuration() const {"
+power_duration = duration_signature + settings_header.split(duration_signature, 1)[1].split("\n  }", 1)[0] + "\n  }"
 # Exercise production frame/dispatch methods with physical input under test control.
 methods = []
 for signature, following in (
+    ("bool MappedInputManager::powerDoubleClickEnabled(", "void MappedInputManager::update("),
     ("void MappedInputManager::update(", "bool MappedInputManager::isNavDirectionSwapped("),
     ("bool MappedInputManager::injectRemoteClick(", "bool MappedInputManager::wasLongPressed("),
+    ("bool MappedInputManager::menuActionRequested =", "bool MappedInputManager::wasLightPanelGesture("),
     ("bool MappedInputManager::isPressed(", "MappedInputManager::Labels MappedInputManager::mapLabels("),
 ):
     methods.append(signature + source.split(signature, 1)[1].split(following, 1)[0])
@@ -37,6 +52,7 @@ struct HalGPIO {
   bool wasPressed(uint8_t b) const { return b == button && pressed; }
   bool wasReleased(uint8_t b) const { return b == button && released; }
   bool isPressed(uint8_t b) const { return b == button && held; }
+  bool rawIsPressed(uint8_t b) const { return isPressed(b); }
   bool isPowerButtonPhysicallyPressed() const { return physicalPowerHeld; }
   bool hasTouch() const { return true; }
   unsigned long getHeldTime() const { return 900; }
@@ -57,8 +73,10 @@ namespace BoardConfig {
   struct {
     InputStyle inputStyle = InputStyle::DigitalButtons;
   } ACTIVE;
-  bool x4Pro = false;
+  bool x4Pro = false, picco = false;
   bool isX4Pro() { return x4Pro; }
+  bool isPicco() { return picco; }
+  bool isEegoA4() { return false; }
 }
 unsigned long clockMs = 1000;
 unsigned long millis() { return clockMs; }
@@ -66,11 +84,13 @@ constexpr unsigned long TOUCH_HELD_OVERRIDE_WINDOW_MS = 250;
 struct CrossPointSettings {
   enum { VIBRATION_OFF, VIBRATION_TOUCH_PAGE };
   POWER_ACTIONS
-  int shortPwrBtn = IGNORE, doublePwrBtn = PWR_FRONTLIGHT;
-  static bool hasPowerDoubleClick() {
-    return BoardConfig::ACTIVE.inputStyle != BoardConfig::InputStyle::DigitalConfirmPowerHold;
-  }
-  uint16_t getPowerButtonDuration() const { return shortPwrBtn == SLEEP ? 10 : 400; }
+  BUTTON_ACTIONS
+  SHORT_ACTION_DEFAULT
+  PICCO_POWER_MODE
+  int doublePwrBtn = PWR_FRONTLIGHT;
+  POWER_DOUBLE_CLICK_SUPPORT
+  POWER_DURATION
+  HOLD_ACTION_DEFAULT
   int vibration = VIBRATION_OFF, hapticIntensity = 0;
   int homeButtonTapAction = 0, homeButtonDoubleTapAction = 0, homeButtonLongPressAction = 0;
 } SETTINGS;
@@ -219,7 +239,12 @@ int main() {
   SETTINGS.doublePwrBtn = doubleAction;
 }
 """
-harness = harness.replace("POWER_ACTIONS", power_actions)
+harness = (harness.replace("POWER_ACTIONS", power_actions)
+           .replace("BUTTON_ACTIONS", button_actions)
+           .replace("SHORT_ACTION_DEFAULT", short_action_default)
+           .replace("HOLD_ACTION_DEFAULT", hold_action_default)
+           .replace("POWER_DOUBLE_CLICK_SUPPORT", double_click_support)
+           .replace("POWER_DURATION", power_duration))
 manager_source = (ROOT / "src/activities/ActivityManager.cpp").read_text()
 remote_turn = "bool ActivityManager::remoteTurn(" + manager_source.split(
     "bool ActivityManager::remoteTurn(", 1
@@ -371,6 +396,46 @@ void checkPowerClicks() {
   assert(input.powerSleepRequested() && input.wasPowerReleaseConsumed());
   assert(!input.powerSleepClick() && !input.wasPowerSingleClick());
   checkSleepDispatch(input, gpio);
+
+  // Picco defaults to press-to-power and disables double-click bindings.
+  BoardConfig::x4Pro = false;
+  BoardConfig::picco = true;
+  SETTINGS = CrossPointSettings{};
+  assert(SETTINGS.shortPwrBtn == CrossPointSettings::SLEEP);
+  SETTINGS.doublePwrBtn = CrossPointSettings::PWR_FRONTLIGHT;
+  input.beginPowerInput(false, false);
+  frame(11000, true, true, false, 0);
+  frame(11100, false, true, false, 100);
+  assert(!input.powerDoubleClickEnabled() && !input.powerSleepRequested());
+  assert(!input.powerSleepClick());
+  frame(11150, false, false, true, 150);
+  assert(input.powerSleepClick() && !input.powerSleepRequested());
+  frame(11151, false, false, false, 0);
+  assert(!input.powerSleepClick());
+  frame(12000, true, true, false, 0);
+  frame(13500, false, false, true, 1500);
+  assert(input.powerSleepClick() && !input.powerSleepRequested());
+  frame(13600, true, true, false, 0);
+  frame(15101, false, true, false, 1501);
+  dispatchSleep(input, gpio, false, 0);
+  assert(!slept && !forwardedRelease);
+  frame(15200, false, false, true, 1600);
+  assert(!input.powerSleepClick() && input.wasPowerReleaseConsumed());
+
+  SETTINGS.piccoPowerButtonMode = CrossPointSettings::PICCO_POWER_HOLD;
+  frame(15300, true, true, false, 0);
+  frame(15400, false, false, true, 100);
+  assert(!input.powerSleepClick() && !input.powerSleepRequested());
+  frame(16000, true, true, false, 0);
+  frame(16401, false, true, false, 401);
+  assert(!input.powerSleepRequested() && !input.powerSleepClick());
+  frame(17501, false, true, false, 1501);
+  assert(input.powerSleepRequested() && !input.powerSleepClick());
+  dispatchSleep(input, gpio, input.powerDoubleClickEnabled(), 0);
+  assert(slept && !forwardedRelease && dispatchedPowerAction == CrossPointSettings::BTN_ACT_POWER_OFF);
+  frame(17600, false, false, true, 1600);
+  assert(!input.powerSleepClick() && input.wasPowerReleaseConsumed());
+  assert(!input.powerDoubleClickEnabled());
 }
 
 int main() {
@@ -382,6 +447,7 @@ int main() {
 }
 """
 harness = harness.replace("PICKER_CONFIRM_CONDITION", picker_confirm)
+harness = harness.replace("PICCO_POWER_MODE", picco_mode_definition)
 main_source = (ROOT / "src/main.cpp").read_text()
 # Rejected wakes must return to sleep before any frontlight restoration.
 wake_validation = main_source.index("  switch (wakeupReason) {")
@@ -394,11 +460,16 @@ sleep_dispatch = main_source.split("  const bool awaitingClickWindow =", 1)[1].s
     "#if FREEINK_DEVICE_PAPERMONO", 1)[0]
 dispatch_harness = r"""
 bool slept = false, forwardedRelease = false;
-void enterDeepSleep() { slept = true; }
-#define LOG_DBG(...) ((void)0)
+uint8_t dispatchedPowerAction = CrossPointSettings::BTN_ACT_NONE;
+void runButtonAction(uint8_t action) {
+  dispatchedPowerAction = action;
+  slept = true;
+}
+bool dispatchConfigurableButtons() { return false; }
 void dispatchSleep(MappedInputManager& mappedInputManager, HalGPIO& gpio,
                    bool powerDoubleClickEnabled, unsigned long allowSleepAt) {
   slept = forwardedRelease = false;
+  dispatchedPowerAction = CrossPointSettings::BTN_ACT_NONE;
   if (mappedInputManager.wasPowerReleaseConsumed()) {
 """ + release_guard + "  const bool awaitingClickWindow =" + sleep_dispatch + r"""
   forwardedRelease = true;
@@ -406,6 +477,8 @@ void dispatchSleep(MappedInputManager& mappedInputManager, HalGPIO& gpio,
 void checkSleepDispatch(MappedInputManager& input, HalGPIO& gpio) {
   dispatchSleep(input, gpio, false, 0);
   assert(slept && !forwardedRelease);
+  input.beginPowerInput(false, false);
+  input.update();
   dispatchSleep(input, gpio, true, 0);  // A long release is not a double-click candidate.
   assert(slept && !forwardedRelease);
   dispatchSleep(input, gpio, false, millis() + 1);

@@ -85,6 +85,7 @@ class ClipSelectionActivity final : public Activity {
   bool handleButtons(uint8_t buttons);
   Rect handleRect(int index, bool start) const;
   Rect actionRect() const;
+  Rect tapPagerRect() const;
   int selectionTop() const;
   int textOffset() const;
   int textXOffset() const;
@@ -118,6 +119,7 @@ class ClipSelectionActivity final : public Activity {
   uint16_t rowCount = 0;
   bool touchDragSelecting = false;
   bool ignoreInitialTouch = false;
+  bool tapPagerAtTop = false;
   int dragOffsetX = 0;
   int dragOffsetY = 0;
   bool touchDragHasMoved = false;

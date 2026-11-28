@@ -9,7 +9,6 @@ ROOT = Path(__file__).resolve().parents[1]
 activity = (ROOT / "src/activities/settings/TextSettingsActivity.cpp").read_text()
 preview = (ROOT / "src/activities/settings/TextSettingsPreview.cpp").read_text()
 english = (ROOT / "lib/I18n/translations/english.yaml").read_text()
-tabs = (ROOT / "src/activities/UiTabListActivity.cpp").read_text()
 lists = (ROOT / "src/activities/UiListActivity.cpp").read_text()
 renderer = (ROOT / "lib/GfxRenderer/GfxRenderer.cpp").read_text()
 theme = (ROOT / "src/components/UITheme.cpp").read_text()
@@ -20,24 +19,17 @@ def method(source, signature):
     return signature + source.split(signature, 1)[1].split("\n}", 1)[0] + "\n}\n"
 
 
-# Exercise production geometry with the real SDK screen and tab components,
+# Exercise production geometry with the real SDK screen and list components,
 # without SD storage or the activity manager. Text measurements use the real UI fonts.
-style_labels = activity.split("constexpr StrId STYLE_ROW_NAME_IDS[] = {", 1)[1].split("};", 1)[0]
-style_labels = re.sub(
-    r"StrId::(STR_[A-Z_]+)",
-    lambda match: english.split(match[1] + ": ", 1)[1].splitlines()[0],
-    style_labels,
-)
 enter = activity.split("  metrics_ =", 1)[1].split("\n  fonts_.clear();", 1)[0]
 build = activity.split("void TextSettingsActivity::buildScreen(UiScreen& screen) {", 1)[1]
 rows = "  fui::ListProps props;" + build.split("  fui::ListProps props;", 1)[1]
-rows = rows.split("\nconst char* TextSettingsActivity::confirmLabelText", 1)[0]
-build = build.split("\n  // rowItems_", 1)[0]
+rows = rows.split("\nvoid TextSettingsActivity::drawChrome() {", 1)[0]
+build = build.split("\n  // Row structure was built", 1)[0]
 sync = lists.split("void UiListActivity::syncListViewport(", 1)[1]
 sync = "void TextSettingsActivity::syncListViewport(" + sync.split(
     "\nvoid UiListActivity::drawChrome", 1
-)[0]
-tab_bar = tabs.split("void UiTabListActivity::buildTabBar(UiScreen& screen) {", 1)[1]
+)[0].split("\nbool UiListActivity::hasTouchBackHeader", 1)[0]
 chrome = activity.split("void TextSettingsActivity::drawChrome() {", 1)[1]
 chrome = chrome.split("\nvoid TextSettingsActivity::drawFooter()", 1)[0]
 preview_caption = "void renderPreview(" + preview.split("void renderPreview(", 1)[1]
@@ -57,8 +49,7 @@ harness = r"""
 #include <EpdFont.h>
 #include <builtinFonts/ubuntu_10_regular.h>
 #include <builtinFonts/ubuntu_12_regular.h>
-#include <components/themes/lyra/LyraTheme.h>
-#include <components/themes/roundedraff/RoundedRaffTheme.h>
+#include <components/themes/aurora/AuroraTheme.h>
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -101,30 +92,21 @@ struct UITheme {
 };
 #define GUI UITheme::getInstance()
 #define tr(id) id
+enum class StrId { STR_ACTION_BACK };
+inline const char* backHeader(StrId) { return "Back"; }
+struct PiccoTapPager {
+  template <typename S, typename P>
+  static void reserveForList(S&, P&) {}
+};
 constexpr const char* STR_TEXT_SETTINGS = "Text Settings";
 constexpr const char* STR_PREVIEW = """ + english.split("STR_PREVIEW: ", 1)[1].splitlines()[0] + r""";
-constexpr int UI_10_FONT_ID = 0, TOUCH_TAB_BAR_HEIGHT = 50, ACTION_TAB = 1, ACTION_ROW = 2;
+constexpr int UI_10_FONT_ID = 0, ACTION_ROW = 2;
 namespace textsettings {
   struct PreviewLayout {};
 """ + preview_caption + r"""
 }
-struct UiTabListActivity {
+struct TextSettingsActivity {
   struct { bool touch = false; bool hasTouch() const { return touch; } } mappedInput;
-  int tabPillMaxPad = 0, selected = 0;
-  int tabCount() const { return 4; }
-  const char* tabLabel(int index) const {
-    static const char* labels[] = {"Font", "Size", "Layout", "Style"};
-    return labels[index];
-  }
-  virtual int activeTab() const = 0;
-  fui::TabIndicator tabIndicator(int) const { return fui::TabIndicator::None; }
-  int ringPos() const { return selected; }
-  void buildTabBar(UiScreen&);
-};
-struct TextSettingsActivity : UiTabListActivity {
-  enum class Tab { Family, Size, Layout, Style };
-  Tab tab_ = Tab::Layout;
-  int activeTab() const override { return static_cast<int>(tab_); }
   GfxRenderer renderer;
   ThemeMetrics metrics_;
   int afterHeader = 0, previewHeight = 0;
@@ -136,16 +118,15 @@ struct TextSettingsActivity : UiTabListActivity {
   fui::ListNav nav;
   fui::ListNav& activeNav() { return nav; }
   int listCount() const { return rowItems_.size(); }
-  void syncListViewport(UiScreen&, fui::ListProps&, int);
-  void syncTabListViewport(UiScreen& screen, fui::ListProps& props) {
-    syncListViewport(screen, props, 1);
-  }
+  void syncListViewport(UiScreen&, fui::ListProps&, int selectionOffset = 0);
   void enterGeometry() {
     metrics_ =""" + enter + r"""
   }
   void buildScreen(UiScreen& screen) {""" + build + r"""
   }
-  void buildRows(UiScreen& screen) {""" + rows + r"""
+  void buildRows(UiScreen& screen) {
+    const auto& theme = screen.theme();
+""" + rows + r"""
   void drawChrome() {""" + chrome + r"""
 };
 """ + sync + method(
@@ -161,7 +142,6 @@ struct TextSettingsActivity : UiTabListActivity {
 ) + method(
     theme, "Rect UITheme::getHeaderRect("
 ) + r"""
-void UiTabListActivity::buildTabBar(UiScreen& screen) {""" + tab_bar + r"""
 namespace freeink::ui {
 struct GfxRendererTarget : DrawTarget { static constexpr FontId FONT_BODY = 1; };
 }
@@ -198,13 +178,12 @@ struct Target : fui::GfxRendererTarget {
 };
 """ + method(tokens, "inline freeink::ui::ThemeTokens uiThemeTokens(") + r"""
 void checkLayout(const BoardConfig::BoardProfile& profile, GfxRenderer::Orientation orientation,
-                 ThemeMetrics metrics, TextSettingsActivity::Tab tab) {
+                 ThemeMetrics metrics) {
   BoardConfig::ACTIVE = profile;
   const bool touch = BoardConfig::hasTouch();
   if (touch) metrics.buttonHintsHeight = 0;
   UITheme::getInstance().metrics = metrics;
   TextSettingsActivity activity;
-  activity.tab_ = tab;
   activity.renderer.panelWidth = profile.displayWidth;
   activity.renderer.panelHeight = profile.displayHeight;
   activity.renderer.orientation = orientation;
@@ -236,8 +215,7 @@ void checkLayout(const BoardConfig::BoardProfile& profile, GfxRenderer::Orientat
   fui::InteractionBuffer<32> interactions;
   fui::Frame<32> frame(target, device, input, interactions);
   auto theme = uiThemeTokens(target);
-  for (int focus : {0, 1, 2, 3, 4, 1, 0}) {
-    activity.selected = focus;
+  for (int pass = 0; pass < 2; ++pass) {
     activity.drawChrome();
     const Rect caption = activity.renderer.caption;
     assert(activity.renderer.captionText == "Preview \"Bitter, 12 pt\"");
@@ -257,20 +235,8 @@ void checkLayout(const BoardConfig::BoardProfile& profile, GfxRenderer::Orientat
     assert(content.bottom() == safe.y + safe.height);
     assert(content.y >= preview.y + preview.height);
     assert(content.height > 0);
-    assert(interactions.count() == 4);
-    for (size_t i = 0; i < interactions.count(); ++i) {
-      const auto tab = interactions.data()[i].rect;
-      assert(tab.x >= safe.x && tab.right() <= safe.x + safe.width);
-    }
-    // Decoration can bleed under the bezel, but not into the button-hint strip.
-    const int bandLeft = safe.x - bezel.left;
-    const int bandRight = safe.x + safe.width + bezel.right;
-    for (const auto& rect : target.fills) {
-      assert(rect.x >= bandLeft && rect.right() <= bandRight);
-    }
-    assert(std::any_of(target.fills.begin(), target.fills.end(), [bandLeft, bandRight, metrics](fui::Rect rect) {
-      return rect.x == bandLeft && rect.right() == bandRight && rect.height == std::max(1, metrics.headerUnderlineSize);
-    }));
+    // The page has no chrome of its own between the preview and the list.
+    assert(interactions.count() == 0);
 
     // A scrolling settings list keeps values and the scroll track out of the hints.
     activity.rowItems_.assign(20, fui::ListItem{});
@@ -289,66 +255,6 @@ void checkLayout(const BoardConfig::BoardProfile& profile, GfxRenderer::Orientat
       return rect.width == theme.listScrollWidth && rect.x >= safe.x && rect.right() <= safe.x + safe.width &&
              rect.y == content.y && rect.bottom() == content.bottom();
     }));
-  }
-}
-void checkStyleRowsFit(const BoardConfig::BoardProfile& profile, GfxRenderer::Orientation orientation,
-                       ThemeMetrics metrics) {
-  BoardConfig::ACTIVE = profile;
-  UITheme::getInstance().metrics = metrics;
-  TextSettingsActivity activity;
-  activity.tab_ = TextSettingsActivity::Tab::Style;
-  activity.renderer.panelWidth = profile.displayWidth;
-  activity.renderer.panelHeight = profile.displayHeight;
-  activity.renderer.orientation = orientation;
-  activity.enterGeometry();
-  const char* labels[] = {""" + style_labels + r"""};
-  for (const char* label : labels) {
-    fui::ListItem row;
-    row.label = label;
-    row.toggle = true;
-    activity.rowItems_.push_back(row);
-  }
-
-  Target target;
-  fui::DeviceContext device;
-  device.width = activity.renderer.getScreenWidth();
-  device.height = activity.renderer.getScreenHeight();
-  int top, right, bottom, left;
-  activity.renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
-  device.safeArea = fui::Insets{static_cast<int16_t>(top), static_cast<int16_t>(right),
-                                static_cast<int16_t>(bottom), static_cast<int16_t>(left)};
-  fui::InputSnapshot input;
-  fui::InteractionBuffer<32> interactions;
-  fui::Frame<32> frame(target, device, input, interactions);
-  auto theme = uiThemeTokens(target);
-  for (bool checked : {false, true}) {
-    for (auto& row : activity.rowItems_) row.toggleChecked = checked;
-    for (int focus : {0, 1, 2, 3, 4}) {
-      activity.selected = focus;
-      activity.nav.reset(focus);
-      interactions.clear();
-      UiScreen screen(frame, theme);
-      activity.buildScreen(screen);
-      target.textRects.clear();
-      target.textStrings.clear();
-      target.clippedText = false;
-      activity.buildRows(screen);
-      if (activity.nav.drawnRows != 4) {
-        std::fprintf(stderr, "%s orientation %d: list height %d, full rows %d\n",
-                     profile.name, static_cast<int>(orientation), screen.contentRect().height, activity.nav.drawnRows);
-      }
-      assert(activity.nav.top == 0);
-      assert(activity.nav.drawnRows == 4);
-      assert(target.textRects.size() == 4);
-      assert(!target.clippedText);
-      assert(target.textStrings[0].find("(no preview)") == std::string::npos);
-      for (int row = 0; row < 4; ++row) {
-        assert(target.textStrings[row] == labels[row]);
-        assert(target.measureText(theme.smallText.font, labels[row], theme.smallText).width <=
-               target.textRects[row].width);
-        if (row != 0) assert(target.textStrings[row].find("(no preview)") != std::string::npos);
-      }
-    }
   }
 }
 void checkSharedPartialRows() {
@@ -387,22 +293,14 @@ void checkSharedPartialRows() {
   }
 }
 int main() {
-  using Tab = TextSettingsActivity::Tab;
-  for (const auto& profile : {BoardConfig::XTEINK_X3, BoardConfig::XTEINK_X3_UC8279,
-                              BoardConfig::XTEINK_X4, BoardConfig::XTEINK_X4_CLASSIC})
-    for (auto orientation : {GfxRenderer::Portrait, GfxRenderer::PortraitInverted,
-                             GfxRenderer::LandscapeClockwise, GfxRenderer::LandscapeCounterClockwise})
-      for (const auto& metrics : {LyraMetrics::values, RoundedRaffMetrics::values})
-        checkStyleRowsFit(profile, orientation, metrics);
   for (const auto& profile : {BoardConfig::XTEINK_X3, BoardConfig::XTEINK_X3_UC8279, BoardConfig::XTEINK_X4,
                               BoardConfig::XTEINK_X4_PRO, BoardConfig::XTEINK_X4_CLASSIC, BoardConfig::STICKY,
                               BoardConfig::PAPER_MONO, BoardConfig::METALIO_EINK4, BoardConfig::EEGO_A4,
                               BoardConfig::PICCO})
     for (auto orientation : {GfxRenderer::Portrait, GfxRenderer::PortraitInverted,
                              GfxRenderer::LandscapeClockwise, GfxRenderer::LandscapeCounterClockwise})
-      for (const auto& metrics : {LyraMetrics::values, RoundedRaffMetrics::values})
-        for (Tab tab : {Tab::Family, Tab::Size, Tab::Layout, Tab::Style})
-          checkLayout(profile, orientation, metrics, tab);
+      for (const auto& metrics : {AuroraMetrics::values})
+        checkLayout(profile, orientation, metrics);
   checkSharedPartialRows();
 }
 """

@@ -88,11 +88,20 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   };
   forEachBaseSetting(visit);
 
-  // Front button remap — managed by RemapFrontButtons sub-activity, not in SettingsList.
-  doc["frontButtonBack"] = frontButtonBack;
-  doc["frontButtonConfirm"] = frontButtonConfirm;
-  doc["frontButtonLeft"] = frontButtonLeft;
-  doc["frontButtonRight"] = frontButtonRight;
+#if FREEINK_DEVICE_PICCO
+  if (BoardConfig::isPicco()) {
+    auto zones = doc["piccoTouchZones"].to<JsonArray>();
+    for (const auto action : piccoTouchZones) zones.add(static_cast<uint8_t>(action));
+  }
+#endif
+
+  if (!BoardConfig::isPicco()) {
+    // Front button remap — managed by RemapFrontButtons sub-activity, not in SettingsList.
+    doc["frontButtonBack"] = frontButtonBack;
+    doc["frontButtonConfirm"] = frontButtonConfirm;
+    doc["frontButtonLeft"] = frontButtonLeft;
+    doc["frontButtonRight"] = frontButtonRight;
+  }
   // Font family and size — both use dynamic getter/setters in SettingsList (the
   // option lists depend on the SD font registry), so the generic loop skips them.
   doc["fontFamily"] = STORED_NOTOSANS;
@@ -114,10 +123,12 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   }
   // The displayed option list varies by board, so this setting uses a dynamic
   // display-index mapping and is skipped by the generic persistence loop.
-  doc["longPressMenuFunction"] = longPressMenuFunction;
-  doc["shortPwrBtn"] = shortPwrBtn;
+  if (!BoardConfig::isPicco()) {
+    doc["longPressMenuFunction"] = longPressMenuFunction;
+    doc["shortPwrBtn"] = shortPwrBtn;
+    doc["doublePwrBtn"] = doublePwrBtn;
+  }
   doc["systemFont"] = systemFont;
-  doc["doublePwrBtn"] = doublePwrBtn;
 
   // Language -- managed by LanguageSelectActivity, not in SettingsList.
   // Stored as ISO code string ("EN", "DE", ...) for stability across enum reorders.
@@ -200,8 +211,28 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   };
   forEachBaseSetting(visit);
 
+#if FREEINK_DEVICE_PICCO
+  if (BoardConfig::isPicco()) {
+    using namespace reader_touch_zones;
+    piccoTouchZones = DEFAULTS;
+    const auto zones = doc["piccoTouchZones"].as<JsonArrayConst>();
+    for (size_t i = 0; i < piccoTouchZones.size(); ++i) {
+      if (zones[i].is<uint8_t>()) {
+        piccoTouchZones[i] = fromStored(zones[i].as<uint8_t>(), DEFAULTS[i]);
+      }
+    }
+    if (!containsMenu(piccoTouchZones)) piccoTouchZones[COUNT / 2] = Action::Menu;
+  }
+#endif
+
+  // Older Picco builds offered a touch-control binding, now replaced by the factory options.
+  if (BoardConfig::isPicco() && (doc["slideSwitchAction"] | uint8_t{0}) > SLIDE_SWITCH_NIGHT_MODE) {
+    slideSwitchAction = SLIDE_SWITCH_FRONTLIGHT;
+    needsResave = true;
+  }
+
   // Keep landscape swapping opt-in when loading older settings.
-  if (doc["sideButtonFollowOrientation"].isNull()) {
+  if (!BoardConfig::isPicco() && doc["sideButtonFollowOrientation"].isNull()) {
     sideButtonFollowOrientation = 0;
     needsResave = true;
   }
@@ -224,7 +255,7 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   // 0=off, 1=tap, 2=swipe, 3=inverted tap. Split it into the master toggle
   // plus the per-direction gesture pair (the generic loop above already folded
   // out-of-range toggle values back to the On default).
-  if (doc["pageTurnGesture"].isNull() && doc["previousPageGesture"].isNull() &&
+  if (!BoardConfig::isPicco() && doc["pageTurnGesture"].isNull() && doc["previousPageGesture"].isNull() &&
       doc["touchReaderControls"].is<uint8_t>()) {
     const uint8_t mode = doc["touchReaderControls"].as<uint8_t>();
     if (mode >= 1 && mode <= 3) {
@@ -248,13 +279,17 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
     needsResave = true;
   }
   // Front button remap — managed by RemapFrontButtons sub-activity, not in SettingsList.
-  frontButtonBack = clamp(doc["frontButtonBack"] | (uint8_t)FRONT_HW_BACK, FRONT_BUTTON_HARDWARE_COUNT, FRONT_HW_BACK);
-  frontButtonConfirm =
-      clamp(doc["frontButtonConfirm"] | (uint8_t)FRONT_HW_CONFIRM, FRONT_BUTTON_HARDWARE_COUNT, FRONT_HW_CONFIRM);
-  frontButtonLeft = clamp(doc["frontButtonLeft"] | (uint8_t)FRONT_HW_LEFT, FRONT_BUTTON_HARDWARE_COUNT, FRONT_HW_LEFT);
-  frontButtonRight =
-      clamp(doc["frontButtonRight"] | (uint8_t)FRONT_HW_RIGHT, FRONT_BUTTON_HARDWARE_COUNT, FRONT_HW_RIGHT);
-  validateFrontButtonMapping(s);
+  if (!BoardConfig::isPicco()) {
+    frontButtonBack =
+        clamp(doc["frontButtonBack"] | (uint8_t)FRONT_HW_BACK, FRONT_BUTTON_HARDWARE_COUNT, FRONT_HW_BACK);
+    frontButtonConfirm =
+        clamp(doc["frontButtonConfirm"] | (uint8_t)FRONT_HW_CONFIRM, FRONT_BUTTON_HARDWARE_COUNT, FRONT_HW_CONFIRM);
+    frontButtonLeft =
+        clamp(doc["frontButtonLeft"] | (uint8_t)FRONT_HW_LEFT, FRONT_BUTTON_HARDWARE_COUNT, FRONT_HW_LEFT);
+    frontButtonRight =
+        clamp(doc["frontButtonRight"] | (uint8_t)FRONT_HW_RIGHT, FRONT_BUTTON_HARDWARE_COUNT, FRONT_HW_RIGHT);
+    validateFrontButtonMapping(s);
+  }
 
   // Reader font size — an actual point size since 1.5. Files written by 1.4 and
   // earlier hold the old SMALL/MEDIUM/LARGE/EXTRA_LARGE slot in 0..3; no font is
@@ -274,13 +309,15 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   fontFamily = NOTOSANS;
   // These controls use board-specific display-index mappings and are skipped by
   // the generic settings loop. Persisted action IDs remain stable across boards.
-  longPressMenuFunction = clamp(doc["longPressMenuFunction"] | (uint8_t)LP_MENU_DISABLED,
-                                (uint8_t)LONG_PRESS_MENU_FUNCTION_COUNT, (uint8_t)LP_MENU_DISABLED);
-  shortPwrBtn = clamp(doc["shortPwrBtn"] | (uint8_t)IGNORE, (uint8_t)SHORT_PWRBTN_COUNT, (uint8_t)IGNORE);
-  const uint8_t legacyDoublePwrBtn = doc["doubleClickPwrLight"].isNull()         ? defaultDoublePwrBtn()
-                                     : (doc["doubleClickPwrLight"] | (uint8_t)1) ? (uint8_t)PWR_FRONTLIGHT
-                                                                                 : (uint8_t)IGNORE;
-  doublePwrBtn = clamp(doc["doublePwrBtn"] | legacyDoublePwrBtn, (uint8_t)SHORT_PWRBTN_COUNT, defaultDoublePwrBtn());
+  if (!BoardConfig::isPicco()) {
+    longPressMenuFunction = clamp(doc["longPressMenuFunction"] | (uint8_t)LP_MENU_DISABLED,
+                                  (uint8_t)LONG_PRESS_MENU_FUNCTION_COUNT, (uint8_t)LP_MENU_DISABLED);
+    shortPwrBtn = clamp(doc["shortPwrBtn"] | (uint8_t)IGNORE, (uint8_t)SHORT_PWRBTN_COUNT, (uint8_t)IGNORE);
+    const uint8_t legacyDoublePwrBtn = doc["doubleClickPwrLight"].isNull()         ? defaultDoublePwrBtn()
+                                       : (doc["doubleClickPwrLight"] | (uint8_t)1) ? (uint8_t)PWR_FRONTLIGHT
+                                                                                   : (uint8_t)IGNORE;
+    doublePwrBtn = clamp(doc["doublePwrBtn"] | legacyDoublePwrBtn, (uint8_t)SHORT_PWRBTN_COUNT, defaultDoublePwrBtn());
+  }
   if (BoardConfig::hasHomeKey() && doc["homeButtonLongPressAction"].isNull() &&
       !doc["longPressMenuFunction"].isNull()) {
     static constexpr HomeButtonAction LEGACY[] = {HomeButtonAction::Sync,       HomeButtonAction::Ignore,
@@ -403,6 +440,7 @@ ReaderRenderSpec CrossPointSettings::readerRenderSpec(const uint16_t viewportWid
   spec.imageRendering = imageRendering == IMAGES_DISPLAY_BW ? static_cast<uint8_t>(IMAGES_DISPLAY) : imageRendering;
   spec.focusReadingEnabled = focusReadingEnabled != 0;
   spec.dropCapsEnabled = dropCapsEnabled != 0;
+  spec.dropCapLines = getDropCapLines();
   spec.smallCapsFirstLine = smallCapsFirstLine != 0;
   return spec;
 }
@@ -453,6 +491,10 @@ int CrossPointSettings::getReaderFontId() const {
     // Fall through to built-in if SD font not found
   }
 
+#if FREEINK_DEVICE_PICCO
+  // Keep non-book previews and recovery UI usable before a reader face is installed.
+  return UI_12_FONT_ID;
+#else
   // A built-in family only exists at BUILTIN_READER_POINT_SIZES, so a size
   // carried over from an SD family may not be one of them. ensureLoaded()
   // normally persists the snap; snap again here (without allocating — this runs
@@ -470,4 +512,5 @@ int CrossPointSettings::getReaderFontId() const {
     default:
       return NOTOSANS_14_FONT_ID;
   }
+#endif
 }

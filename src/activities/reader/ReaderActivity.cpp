@@ -19,8 +19,9 @@
 #include "RecentBooksStore.h"
 #include "SdCardFontSystem.h"
 #include "XtcReaderActivity.h"
-#include "util/ScreenOrientation.h"
+#include "activities/util/FrontlightPanelActivity.h"
 #include "util/PluginEvents.h"
+#include "util/ScreenOrientation.h"
 
 ReaderActivity::ReaderActivity(const char* name, GfxRenderer& renderer, MappedInputManager& mappedInput,
                                std::string bookPath, const bool allowFastInitialRefresh)
@@ -171,6 +172,37 @@ bool ReaderActivity::handleBackNavigation() {
                                            {this, [](void* ctx) { static_cast<ReaderActivity*>(ctx)->onGoHome(); }});
 }
 
+bool ReaderActivity::handleTouchZoneShortcut(const reader_touch_zones::Action action) {
+#if FREEINK_DEVICE_PICCO
+  using reader_touch_zones::Action;
+  switch (action) {
+    case Action::Home:
+      onGoHome();
+      break;
+    case Action::ControlCenter:
+      if (auto panel = makeUniqueNoThrow<FrontlightPanelActivity>(renderer, mappedInput)) {
+        activityManager.pushActivity(std::move(panel));
+      } else {
+        return true;
+      }
+      break;
+    case Action::Refresh:
+      handleForcedRefresh();
+      break;
+    case Action::None:
+    case Action::Previous:
+    case Action::Next:
+    case Action::Menu:
+    case Action::Count:
+      return false;
+  }
+  haptic_feedback::touchAction();
+  return true;
+#else
+  return false;
+#endif
+}
+
 void ReaderActivity::clearEndOfBookOptionsIfNeeded() {
   if (isAtEndOfBook() || !endOfBookOptionsReady.load(std::memory_order_acquire)) return;
 
@@ -229,6 +261,7 @@ void ReaderActivity::loop() {
   rememberBookOnceRendered();
   clearEndOfBookOptionsIfNeeded();
   if (handleEndOfBookMenu()) return;
+  if (handleTouchZoneShortcut(ReaderUtils::piccoReaderTap(renderer, mappedInput))) return;
   if (handleFormatInput()) return;
   if (handleBackNavigation()) return;
 

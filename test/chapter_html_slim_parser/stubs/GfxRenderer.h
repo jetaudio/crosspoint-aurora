@@ -50,6 +50,7 @@ class GfxRenderer {
     height = top = 10;
     return true;
   }
+  bool fontHasCodepoint(int, uint32_t, EpdFontFamily::Style) const { return true; }
   void drawScaledGlyph(int, uint32_t, EpdFontFamily::Style, uint8_t, int, int, bool) const {}
   int drawScaledCodepoint(int, uint32_t, EpdFontFamily::Style, int, int, int scale256) const {
     return 8 * scale256 / 256;

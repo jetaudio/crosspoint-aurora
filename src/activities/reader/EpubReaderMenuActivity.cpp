@@ -20,7 +20,8 @@ EpubReaderMenuActivity::EpubReaderMenuActivity(GfxRenderer& renderer, MappedInpu
                                                const std::string& title, const int currentPage, const int totalPages,
                                                const int bookProgressPercent, const uint8_t currentOrientation,
                                                const bool hasFootnotes, const bool hasBookmarks,
-                                               const bool hasClippings, MenuAction& selectedAction)
+                                               const bool hasClippings, const bool canReturnFromFootnote,
+                                               MenuAction& selectedAction)
     : UiListActivity("EpubReaderMenu", renderer, mappedInput),
       selectedAction(selectedAction),
       title(title),
@@ -28,7 +29,7 @@ EpubReaderMenuActivity::EpubReaderMenuActivity(GfxRenderer& renderer, MappedInpu
       currentPage(currentPage),
       totalPages(totalPages),
       bookProgressPercent(bookProgressPercent) {
-  buildMenuItems(menuItems, hasFootnotes, hasBookmarks, hasClippings);
+  buildMenuItems(menuItems, hasFootnotes, hasBookmarks, hasClippings, canReturnFromFootnote);
   buildMenuRowItems();
 }
 
@@ -63,10 +64,14 @@ void EpubReaderMenuActivity::buildMenuRowItems() {
 }
 
 void EpubReaderMenuActivity::buildMenuItems(std::vector<MenuItem>& items, const bool hasFootnotes,
-                                            const bool hasBookmarks, const bool hasClippings) {
+                                            const bool hasBookmarks, const bool hasClippings,
+                                            const bool canReturnFromFootnote) {
   items.clear();
   items.reserve(MAX_MENU_ITEMS);
   items.push_back({MenuAction::SELECT_CHAPTER, StrId::STR_SELECT_CHAPTER});
+  if (canReturnFromFootnote) {
+    items.push_back({MenuAction::RETURN_FROM_FOOTNOTE, StrId::STR_ACTION_BACK});
+  }
   if (hasFootnotes) {
     items.push_back({MenuAction::FOOTNOTES, StrId::STR_FOOTNOTES});
   }
@@ -81,7 +86,9 @@ void EpubReaderMenuActivity::buildMenuItems(std::vector<MenuItem>& items, const 
   if (!slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_NIGHT_MODE)) {
     items.push_back({MenuAction::NIGHT_MODE, StrId::STR_NIGHT_MODE});
   }
-  if (Frontlight.present() && !slideSwitchOwnsLight()) {
+  if (BoardConfig::isPicco()) {
+    items.push_back({MenuAction::CONTROL_CENTER, StrId::STR_CONTROL_CENTER});
+  } else if (Frontlight.present() && !slideSwitchOwnsLight()) {
     items.push_back({MenuAction::FRONTLIGHT, StrId::STR_FRONTLIGHT});
   }
   if (bleturner::status().compiledIn && SETTINGS.ble.peerAddr[0] != '\0') {
@@ -195,7 +202,12 @@ bool EpubReaderMenuActivity::handleCustomInput() {
 
 bool EpubReaderMenuActivity::handleButtons() {
   if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
-    closeCancelled();
+    if (BoardConfig::isPicco()) {
+      setResult(MenuResult{static_cast<int>(MenuAction::GO_HOME), pendingOrientation, selectedPageTurnOption});
+      finish();
+    } else {
+      closeCancelled();
+    }
     return true;
   }
 

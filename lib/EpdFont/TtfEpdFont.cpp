@@ -109,7 +109,7 @@ bool TtfEpdFont::load(const uint16_t pointSize, const bool twoBit, const size_t 
   for (uint8_t& lock : faceLocks_) lock = 0;
   if (!sources_[Regular].present) return false;
   pointSize_ = pointSize;
-  // CrossPoint speaks point-size-at-150-DPI (matching the .cpfont converter's
+  // CrossPoint speaks point-size-at-150-DPI (the built-in font converter's
   // FT_Set_Char_Size(size, size, 150, 150)); FreeInkFont speaks pixels. Convert
   // so vector fonts match the on-glyph size and metrics of the bitmap fonts:
   //   ppem = pointSize * 150 / 72, kept in 26.6 so the fractional part survives
@@ -373,7 +373,7 @@ void TtfEpdFont::trimTail(Face& f) {
 }
 
 void TtfEpdFont::clearCache() {
-  // Retain resident glyph data across PrewarmScopes (mirrors SdCardFont::resetStyleMiniData):
+  // Retain resident glyph data across PrewarmScopes:
   // build() faults only missing codepoints against f.cps, which lets the idle
   // prewarm of page N+1 serve the actual page turn with zero FreeType rasterizations.
   // Full cache release still happens on memory pressure via releaseResidentCaches().
@@ -521,7 +521,12 @@ const EpdGlyph* TtfEpdFont::faultGlyph(Face& f, const uint32_t cp, const bool al
     }
   }
 
-  if (!g || !haveMetrics) f.miniMetadataOnly = true;
+  if (!g || !haveMetrics) {
+    f.miniMetadataOnly = true;
+    LOG_ERR("TTF", "U+%04X @%upt: glyph load failed (reason %d, FreeType error 0x%X)", static_cast<unsigned>(cp),
+            static_cast<unsigned>(f.owner->pointSize_), static_cast<int>(f.ft->lastGlyphFailure()),
+            static_cast<unsigned>(f.ft->lastGlyphError()));
+  }
   EpdGlyph eg{};
   const int32_t adv12_4 = haveMetrics ? fp4::truncate26_6_to_4(gm.advance26_6) : (g ? g->advance << 4 : 0);
   eg.advanceX = static_cast<uint16_t>(adv12_4 < 0 ? 0 : adv12_4);
@@ -535,12 +540,9 @@ const EpdGlyph* TtfEpdFont::faultGlyph(Face& f, const uint32_t cp, const bool al
     for (uint32_t i = 0; i < px; ++i) {
       const uint8_t a = g->pixels[i];
       if (f.twoBit) {
-        // Same 25/50/75% level thresholds as the .cpfont converter
-        // (fontconvert_sdcard.py's 4-bit >=4/8/12 downsample), so a TTF face
-        // prints at the same stroke weight as its .cpfont rendition. The BW
-        // page-turn pass inks ANY nonzero level, so the 25% start is what
-        // gives CJK strokes their full weight; starting at 50% rendered
-        // visibly thinner than cpfont.
+        // 25/50/75% level thresholds. The BW page-turn pass inks ANY nonzero
+        // level, so the 25% start is what gives CJK strokes their full weight;
+        // starting at 50% rendered visibly thinner.
         const uint8_t v = a < 64 ? 0 : a < 128 ? 1 : a < 192 ? 2 : 3;
         dst[i >> 2] |= static_cast<uint8_t>(v << ((3 - (i & 3)) * 2));
       } else if (a >= 128) {
@@ -552,7 +554,7 @@ const EpdGlyph* TtfEpdFont::faultGlyph(Face& f, const uint32_t cp, const bool al
     eg.left = g->xoff;
     // FreeInkFont's yoff is negative-above (top offset from baseline); CrossPoint's
     // EpdGlyph.top is positive-above (renderer computes screen Y = cursorY - top,
-    // matching the .cpfont converter's top = FreeType bitmap_top). Flip the sign.
+    // matching FreeType's bitmap_top). Flip the sign.
     eg.top = static_cast<int16_t>(-g->yoff);
     eg.dataOffset = static_cast<uint32_t>(bmpUsed);
     eg.dataLength = static_cast<uint16_t>(bytes);

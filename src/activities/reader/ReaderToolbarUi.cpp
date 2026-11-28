@@ -11,7 +11,9 @@
 
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
+#include "components/PiccoTapPager.h"
 #include "components/UITheme.h"
+#include "components/icons/headerIcons.h"
 #include "components/icons/readerToolbarIcons.h"
 
 namespace fui = freeink::ui;
@@ -22,7 +24,21 @@ constexpr fui::ActionId ACTION_TOOL = 2;     // value = 0 Contents, 1 Text, 2 Mo
 constexpr fui::ActionId ACTION_PREV = 3;     // scrub row: previous chapter
 constexpr fui::ActionId ACTION_NEXT = 4;     // scrub row: next chapter
 constexpr fui::ActionId ACTION_SCRUB = 5;    // progress track: dragPermille along the book
-constexpr fui::ActionId ACTION_ROW = 6;      // panel list row, value = row index
+constexpr int16_t DISMISS_TO_HOME = 1;
+constexpr fui::ActionId ACTION_ROW = 6;  // panel list row, value = row index
+
+int16_t drawBackButton(UiAppHost::UiScreen& screen, const fui::Rect& line, const bool goHome = false) {
+  if (!BoardConfig::isPicco()) return 0;
+  const int16_t width = screen.theme().minTouchSize;
+  fui::ButtonProps props;
+  props.icon = fui::bitmapFromIcon(icon_header_back_32);
+  props.iconSize = 24;
+  props.action = ACTION_DISMISS;
+  props.value = goHome ? DISMISS_TO_HOME : 0;
+  props.inputMask = fui::InputTouch;
+  fui::button(screen.frame(), fui::Rect{line.x, line.y, width, line.height}, props);
+  return static_cast<int16_t>(width + screen.theme().spaceSm);
+}
 
 // Scrub row: two small round-cornered chapter buttons flanking a thin progress
 // track with a round knob -- the reading page's chrome is light, so the
@@ -72,6 +88,10 @@ ReaderToolbarUi::Routed ReaderToolbarUi::route(const MappedInputManager& input) 
   pending_ = Routed{};
   // routeHeld: the scrub track is a drag target, so held frames must reach it.
   const auto touch = routeTouch(input, false, /*routeHeld=*/true);
+  if (touch.event.action == PiccoTapPager::ACTION) {
+    pending_.event = Event::Page;
+    pending_.value = touch.event.value;
+  }
   pending_.routed = touch.routed;
   pending_.x = touch.snap.touchX;
   pending_.y = touch.snap.touchY;
@@ -89,7 +109,7 @@ void ReaderToolbarUi::onAction(const fui::ActionEvent& event, void* user) {
   out.permille = event.dragPermille;
   switch (event.action) {
     case ACTION_DISMISS:
-      out.event = Event::Dismiss;
+      out.event = event.value == DISMISS_TO_HOME ? Event::Home : Event::Dismiss;
       break;
     case ACTION_TOOL:
       out.event = Event::Tool;
@@ -172,7 +192,8 @@ void ReaderToolbarUi::buildHeader(UiScreen& screen) {
   const auto& tokens = screen.theme();
   const auto& metrics = UITheme::getInstance().getMetrics();
   const int16_t bandH = tokens.headerHeight;
-  const fui::Rect band = screen.takeTop(bandH);
+  const fui::Rect safe = screen.frame().safeRect();
+  const fui::Rect band{safe.x, safe.y, safe.width, bandH};
   const fui::Paint ink = fui::Paint::solid(fui::Color::Black);
   const fui::Paint paper = fui::Paint::solid(fui::Color::White);
 
@@ -209,12 +230,16 @@ void ReaderToolbarUi::buildHeader(UiScreen& screen) {
   const int16_t batteryH = static_cast<int16_t>(metrics.batteryBarHeight);
   fui::batteryIndicator(screen.frame(), fui::Rect{batteryX, band.y, batteryReserve, batteryH}, battery);
 
+  const int16_t backInset = drawBackButton(screen,
+                                           fui::Rect{static_cast<int16_t>(band.x + tokens.headerSidePadding), band.y,
+                                                     band.width, static_cast<int16_t>(bandH - tokens.headerUnderline)},
+                                           /*goHome=*/true);
   // Title, centred on the band both ways (the underline band excluded).
   if (model_.bookTitle) {
     fui::TextStyle titleStyle = tokens.titleText;
     titleStyle.bold = true;
     titleStyle.align = fui::TextAlign::Center;
-    const int16_t leftEdge = static_cast<int16_t>(band.x + tokens.headerSidePadding);
+    const int16_t leftEdge = static_cast<int16_t>(band.x + tokens.headerSidePadding + backInset);
     // The battery sits on the status strip above the title row, so the title
     // may use the full band width.
     const int16_t rightEdge = static_cast<int16_t>(band.right() - tokens.headerSidePadding);
@@ -235,8 +260,6 @@ void ReaderToolbarUi::buildHeader(UiScreen& screen) {
 void ReaderToolbarUi::buildToolbar(UiScreen& screen) {
   const auto& tokens = screen.theme();
 
-  buildHeader(screen);
-
   // Sheet height from its content: scrub row, meta line, tool row, and the
   // air between them (a full spaceLg under the scrub row, so the progress
   // track and its chapter buttons don't crowd the meta line).
@@ -254,6 +277,8 @@ void ReaderToolbarUi::buildToolbar(UiScreen& screen) {
   const int16_t grabberBand =
       static_cast<int16_t>(sheetProps.grabberMargin + sheetProps.grabberHeight + sheetProps.grabberInset);
   screen.sheet(sheetProps, static_cast<int16_t>(contentH + grabberBand));
+  // Register the header after the sheet so its Back button wins over the outside tap.
+  buildHeader(screen);
   screen.insetContent(fui::Insets{0, tokens.spaceLg, 0, tokens.spaceLg});
   screen.spacer(tokens.spaceMd);
 
@@ -334,7 +359,8 @@ void ReaderToolbarUi::buildPanel(UiScreen& screen) {
   // everything in the sheet that is not the list; the row count starts from
   // the target share, grows one row when that still fits the cap, and shrinks
   // to the item count when the list is shorter than the space.
-  const int16_t titleH = screen.target().lineHeight(tokens.titleText.font);
+  const int16_t titleLineH = screen.target().lineHeight(tokens.titleText.font);
+  const int16_t titleH = BoardConfig::isPicco() ? std::max(titleLineH, tokens.minTouchSize) : titleLineH;
   const int16_t rowH =
       model_.denseRows ? static_cast<int16_t>(UITheme::getInstance().getMetrics().listRowHeight) : tokens.rowHeight;
   const int16_t rowGap = model_.denseRows ? tokens.listRowGap : std::max(tokens.listRowGap, tokens.listTouchRowGap);
@@ -350,9 +376,12 @@ void ReaderToolbarUi::buildPanel(UiScreen& screen) {
       static_cast<int16_t>((safe.height * (landscape ? kLandscapePanelHeightPercent : kPanelHeightMaxPercent)) / 100);
   int sheetRows = (target - chrome + rowGap) / rowStride;
   if (static_cast<int16_t>(chrome + (sheetRows + 1) * rowStride - rowGap) <= cap) ++sheetRows;
+  const bool pager = BoardConfig::isPicco() && model_.itemCount > sheetRows;
+  const int16_t pagerHeight = pager ? PiccoTapPager::HEIGHT : 0;
+  if (pager && chrome + pagerHeight + sheetRows * rowStride - rowGap > cap) --sheetRows;
   if (model_.itemCount > 0 && sheetRows > model_.itemCount) sheetRows = model_.itemCount;
   if (sheetRows < 1) sheetRows = 1;
-  screen.sheet(sheetProps, static_cast<int16_t>(chrome + sheetRows * rowStride - rowGap));
+  screen.sheet(sheetProps, static_cast<int16_t>(chrome + pagerHeight + sheetRows * rowStride - rowGap));
   // No blanket side inset: Screen::list() draws in the content band, and the
   // scroll track must reach the sheet's edge like a full-screen list's does.
   // The title insets itself; the rows inset via rowInset below.
@@ -361,8 +390,12 @@ void ReaderToolbarUi::buildPanel(UiScreen& screen) {
   {
     fui::TextStyle titleStyle = tokens.titleText;
     titleStyle.bold = true;
-    const fui::Rect line =
+    const fui::Rect band =
         screen.takeTop(titleH, tokens.spaceMd).inset(fui::Insets{0, tokens.spaceLg, 0, tokens.spaceLg});
+    const int16_t backInset = drawBackButton(screen, band);
+    const fui::Rect line{static_cast<int16_t>(band.x + backInset),
+                         static_cast<int16_t>(band.y + (band.height - titleLineH) / 2),
+                         static_cast<int16_t>(band.width - backInset), titleLineH};
     screen.target().text(line, model_.panelTitle, titleStyle);
     // Filled in below once the viewport is known; reserve the rect now.
     pageIndicatorRect_ = line;
@@ -388,6 +421,9 @@ void ReaderToolbarUi::buildPanel(UiScreen& screen) {
   // panel edge (theme bezel inset included) exactly like a full-screen list.
   // rowInset pulls the rows back to the title's spaceLg alignment.
   listProps_.rowInset = tokens.spaceLg;
+  if (pager) {
+    PiccoTapPager::drawButtons(screen.frame(), screen.takeBottom(pagerHeight));
+  }
   const fui::Rect listRect = screen.body();
   const int count = std::max(0, model_.itemCount);
   // The nav owns selection + viewport (same fui::ListNav idiom as the list

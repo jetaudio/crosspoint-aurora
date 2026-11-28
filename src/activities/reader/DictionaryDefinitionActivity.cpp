@@ -222,35 +222,6 @@ bool DictionaryDefinitionActivity::reserveLines(Definition& next, const size_t c
   return true;
 }
 
-bool DictionaryDefinitionActivity::prepareFont(std::string& definition, const int fontId) {
-  if (!renderer.isSdCardFont(fontId)) return true;
-  const bool hasRtl =
-      std::any_of(definition.begin(), definition.end(), [](unsigned char c) { return c >= 0xD6 && c <= 0xDB; });
-  if (!hasRtl) {
-    renderer.ensureSdCardFontReady(fontId, definition.c_str(), 0x03 /* REGULAR + BOLD */);
-  } else {
-    // Font preparation builds shaped RTL text; bound it to the measured span size.
-    for (size_t start = 0; start < definition.size();) {
-      if (HalMemory::getDefaultHeap().largestBlockBytes < HEAP_HEADROOM) {
-        LOG_ERR("DICT", "Low heap for definition font preparation");
-        return false;
-      }
-      size_t end = std::min(start + MAX_LINE_BYTES, definition.size());
-      while (end > start + 1 && end < definition.size() && (definition[end] & 0xC0) == 0x80) end--;
-      const char saved = definition[end];
-      definition[end] = '\0';
-      renderer.ensureSdCardFontReady(fontId, definition.c_str() + start, 0x03 /* REGULAR + BOLD */);
-      definition[end] = saved;
-      start = end;
-    }
-  }
-  if (HalMemory::getDefaultHeap().largestBlockBytes < HEAP_HEADROOM) {
-    LOG_ERR("DICT", "Low heap after definition font preparation");
-    return false;
-  }
-  return true;
-}
-
 bool DictionaryDefinitionActivity::wrapText(Definition& next) {
   auto& definition = next.text;
   auto& lines = next.lines;
@@ -258,7 +229,6 @@ bool DictionaryDefinitionActivity::wrapText(Definition& next) {
   if (!reserveLines(next, definition.size() / 32 + 8)) return false;
 
   const int fontId = SETTINGS.getReaderFontId();
-  if (!prepareFont(definition, fontId)) return false;
 
   const BodyArea body = bodyArea();
   const int maxWidth = body.width;

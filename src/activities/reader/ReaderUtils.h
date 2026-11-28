@@ -102,6 +102,18 @@ inline PageTurnResult detectPageTurn(const MappedInputManager& input) {
           next || MappedInputManager::pageNextRequested(), tiltPrev || tiltNext};
 }
 
+inline reader_touch_zones::Action piccoReaderTap(const GfxRenderer& renderer, const MappedInputManager& input) {
+#if FREEINK_DEVICE_PICCO
+  int x = 0;
+  int y = 0;
+  if (BoardConfig::isPicco() && input.wasScreenTapped(x, y)) {
+    return reader_touch_zones::at(SETTINGS.piccoTouchZones, x, y, renderer.getScreenWidth(),
+                                  renderer.getScreenHeight());
+  }
+#endif
+  return reader_touch_zones::Action::None;
+}
+
 struct TouchPageTurn {
   bool prev;
   bool next;
@@ -111,7 +123,9 @@ struct TouchPageTurn {
 inline TouchPageTurn detectTouchPageTurn(const GfxRenderer& renderer, const MappedInputManager& input,
                                          const bool rtlBook = false, const bool reserveReaderMenuTap = true) {
   TouchPageTurn result{false, false, 0};
-  if (!SETTINGS.touchReaderControls || !input.hasTouch()) {
+  const bool picco = BoardConfig::isPicco();
+  const bool usePiccoZones = picco && reserveReaderMenuTap;
+  if (!input.hasTouch() || (!usePiccoZones && !SETTINGS.touchReaderControls)) {
     return result;
   }
 
@@ -119,11 +133,19 @@ inline TouchPageTurn detectTouchPageTurn(const GfxRenderer& renderer, const Mapp
   const auto dir = input.wasSwipe();
   if (dir != MappedInputManager::SwipeDir::None) {
     result.next = dir == (rtlBook ? MappedInputManager::SwipeDir::Right : MappedInputManager::SwipeDir::Left) &&
-                  gestureAllowsSwipe(SETTINGS.pageTurnGesture);
+                  (picco || gestureAllowsSwipe(SETTINGS.pageTurnGesture));
     result.prev = dir == (rtlBook ? MappedInputManager::SwipeDir::Left : MappedInputManager::SwipeDir::Right) &&
-                  gestureAllowsSwipe(SETTINGS.previousPageGesture);
+                  (picco || gestureAllowsSwipe(SETTINGS.previousPageGesture));
     return result;
   }
+
+#if FREEINK_DEVICE_PICCO
+  if (usePiccoZones) {
+    const auto action = piccoReaderTap(renderer, input);
+    return {action == reader_touch_zones::Action::Previous, action == reader_touch_zones::Action::Next,
+            gpio.lastTouchHeldMs()};
+  }
+#endif
 
   const bool nextTaps = gestureAllowsTap(SETTINGS.pageTurnGesture);
   const bool prevTaps = gestureAllowsTap(SETTINGS.previousPageGesture);
@@ -139,6 +161,12 @@ inline TouchPageTurn detectTouchPageTurn(const GfxRenderer& renderer, const Mapp
 
   const int width = renderer.getScreenWidth();
   const int height = renderer.getScreenHeight();
+  if (BoardConfig::isPicco()) {
+    result.prev = prevTaps && y < height / 3;
+    result.next = nextTaps && y >= height - height / 3;
+    result.heldMs = gpio.lastTouchHeldMs();
+    return result;
+  }
   // Reserve the centered reader-menu tap target when this view has a menu.
   if (reserveReaderMenuTap && SETTINGS.showReaderMenu == CrossPointSettings::READER_MENU_TAP && x >= width / 3 &&
       x < width - width / 3 && y >= height / 3 && y < height - height / 3) {
@@ -163,6 +191,7 @@ inline TouchPageTurn detectTouchPageTurn(const GfxRenderer& renderer, const Mapp
 // alternatives are only surfaced on home-key boards (SettingsList), where the
 // menu stays reachable through the key's long-press function.
 inline bool isTouchMenuTap(const GfxRenderer& renderer, const MappedInputManager& input) {
+  if (BoardConfig::isPicco()) return piccoReaderTap(renderer, input) == reader_touch_zones::Action::Menu;
   if (!input.hasTouch()) return false;
   if (SETTINGS.showReaderMenu != CrossPointSettings::READER_MENU_TAP) return false;
   int x = 0;

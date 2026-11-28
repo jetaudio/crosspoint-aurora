@@ -52,6 +52,7 @@
 #include "OpdsServerStore.h"
 #include "OpdsTokenStore.h"
 #include "RecentBooksStore.h"
+#include "PowerTrace.h"
 #include "SdCardFontSystem.h"
 #include "SettingsList.h"
 #include "SystemFont.h"
@@ -84,10 +85,11 @@ MappedInputManager mappedInputManager(gpio, renderer);
 ActivityManager activityManager(renderer, mappedInputManager);
 FontDecompressor fontDecompressor;
 SdCardFontSystem sdFontSystem;
-FontCacheManager fontCacheManager(renderer.getFontMap(), renderer.getSdCardFonts(), renderer.getTtfFonts());
+FontCacheManager fontCacheManager(renderer.getFontMap(), renderer.getTtfFonts());
 static unsigned long allowSleepAt = 0;
 
 // Fonts
+#if !FREEINK_DEVICE_PICCO
 EpdFont notosans14RegularFont(&notosans_14_regular);
 EpdFont notosans14BoldFont(&notosans_14_bold);
 EpdFont notosans14ItalicFont(&notosans_14_italic);
@@ -107,6 +109,9 @@ EpdFont notosans16ItalicFont(&notosans_16_italic);
 EpdFont notosans16BoldItalicFont(&notosans_16_bolditalic);
 EpdFontFamily notosans16FontFamily(16, &notosans16RegularFont, &notosans16BoldFont, &notosans16ItalicFont,
                                    &notosans16BoldItalicFont);
+#endif  // OMIT_FONTS
+#endif  // !FREEINK_DEVICE_PICCO
+#ifndef OMIT_FONTS
 EpdFont notosans18RegularFont(&notosans_18_regular);
 EpdFont notosans18BoldFont(&notosans_18_bold);
 EpdFont notosans18ItalicFont(&notosans_18_italic);
@@ -197,6 +202,11 @@ RTC_NOINIT_ATTR uint32_t lsleepTimerWakes;
 RTC_NOINIT_ATTR uint32_t lsleepGpioWakes;
 RTC_NOINIT_ATTR int32_t lsleepCurrentMa;
 RTC_NOINIT_ATTR uint32_t lsleepReachedEnd;  // 0 until the loop actually finished
+
+#if FREEINK_DEVICE_PICCO
+constexpr uint32_t PICCO_USB_WAKE_MAGIC = 0x5043574B;
+RTC_NOINIT_ATTR uint32_t piccoUsbWakeMagic;
+#endif
 
 RTC_NOINIT_ATTR uint32_t silentRebootMagic;
 RTC_NOINIT_ATTR uint32_t silentRebootTarget;
@@ -331,7 +341,7 @@ void restartToHomeAfterStorageHandoff() {
 }
 
 void toggleFrontlight() {
-  if (!Frontlight.present()) return;
+  if (!Frontlight.present() || slideSwitchOwnsLight()) return;
   const bool lightOn = !Frontlight.isOn();
   Frontlight.setOn(lightOn);
   SETTINGS.frontlightOn = lightOn ? 1 : 0;
@@ -356,10 +366,6 @@ void handleSlideSwitch() {
     case CrossPointSettings::SLIDE_SWITCH_NIGHT_MODE:
       if ((SETTINGS.screenInverted != 0) == on) return;
       SETTINGS.screenInverted = on ? 1 : 0;
-      break;
-    case CrossPointSettings::SLIDE_SWITCH_TOUCH_CONTROLS:
-      if ((SETTINGS.touchReaderControls != CrossPointSettings::TOUCH_READER_OFF) == on) return;
-      SETTINGS.touchReaderControls = on ? CrossPointSettings::TOUCH_READER_ON : CrossPointSettings::TOUCH_READER_OFF;
       break;
     default:
       // Also compare the saved state: setup() lit the light from the switch
@@ -531,13 +537,20 @@ static void deliverSleepPluginEvents(const bool allowNetwork) {
 
 #if FREEINK_DEVICE_PICCO
 // Charge strip along the bottom of the retained sleep screen.
-static void drawSleepChargeStrip(const bool charging, const uint16_t percent) {
+static void drawSleepChargeStrip(const BatteryMonitor::Status& status) {
   RenderLock lock;
   const int h = renderer.getLineHeight(SMALL_FONT_ID) + 12;
   const int y = renderer.getScreenHeight() - h;
   renderer.fillRect(0, y, renderer.getScreenWidth(), h, false);
   char text[48];
-  snprintf(text, sizeof(text), "%s  %u%%", charging ? tr(STR_CHARGING) : tr(STR_CHARGED), percent);
+  const char* caption = status.chargeComplete ? tr(STR_CHARGED)
+                        : status.charging     ? tr(STR_CHARGING)
+                                              : tr(STR_PICCO_BATTERY_USB);
+  if (status.percentageKnown) {
+    snprintf(text, sizeof(text), "%s  %u%%", caption, status.percentage);
+  } else {
+    snprintf(text, sizeof(text), "%s", caption);
+  }
   renderer.drawCenteredText(SMALL_FONT_ID, y + 6, text);
   if (!renderer.displayRetainedGrayscaleOverlay(0, y, renderer.getScreenWidth(), h)) {
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
@@ -554,7 +567,10 @@ static bool holdSleepWhileUsbPowered() {
   const size_t frameSize = renderer.getBufferSize();
   auto* const sleepFrame = static_cast<uint8_t*>(heap_caps_malloc(frameSize, MALLOC_CAP_SPIRAM));
   if (sleepFrame) memcpy(sleepFrame, renderer.getFrameBuffer(), frameSize);
-  const bool buttonPressed = powerManager.holdWhileUsbPowered(gpio, drawSleepChargeStrip);
+  const bool holdToWake = SETTINGS.piccoPowerButtonMode == CrossPointSettings::PICCO_POWER_HOLD;
+  const bool buttonPressed =
+      powerManager.holdWhileUsbPowered(gpio, holdToWake, SETTINGS.getPowerButtonDuration(), drawSleepChargeStrip);
+  if (buttonPressed) piccoUsbWakeMagic = PICCO_USB_WAKE_MAGIC;
   if (!buttonPressed) {
     RenderLock lock;
     if (sleepFrame) memcpy(renderer.getFrameBuffer(), sleepFrame, frameSize);
@@ -575,6 +591,7 @@ static bool holdSleepWhileUsbPowered() {
 // down -- the timeout, a key bound to Sleep, the low-battery guard or a tile.
 void enterDeepSleep(bool fromTimeout = false, const char* reason = "other", bool powerOff = false) {
   HalPowerManager::Lock powerLock;  // Ensure we are at normal CPU frequency for sleep preparation
+  PowerTrace::mark(PowerTrace::SleepRequested);
   // Retire the render task first. Everything below runs on this task: the sleep
   // screen paints from SleepActivity::onEnter(), then the panel, the SD card and
   // the switched rails go down. A render arriving in the middle of that drives a
@@ -634,17 +651,20 @@ void enterDeepSleep(bool fromTimeout = false, const char* reason = "other", bool
   // The I2C LED driver keeps its state through deep sleep; switch it off here
   // (SETTINGS.frontlightOn keeps the preference for restore-on-wake).
   Frontlight.setOn(false);
-  const bool wakeOnHeldButton = holdSleepWhileUsbPowered();
+  const bool restartForUsbWake = holdSleepWhileUsbPowered();
 #else
-  const bool wakeOnHeldButton = false;
+  const bool restartForUsbWake = false;
 #endif
 
+  PowerTrace::mark(PowerTrace::SleepScreenDone);
   halTiltSensor.deepSleep();
   display.deepSleep();
   Storage.prepareForDeepSleep();
   LOG_DBG("MAIN", powerOff ? "Entering ship mode" : "Entering deep sleep");
 
-  powerManager.startDeepSleep(gpio, powerOff, wakeOnHeldButton);
+  // Picco's GPIO must stay powered in either mode for firmware to classify
+  // the wake press. Cutting the charger BATFET delegates wake to the charger.
+  powerManager.startDeepSleep(gpio, powerOff && !BoardConfig::isPicco(), restartForUsbWake);
 }
 
 // --- Configurable button actions ---------------------------------------------
@@ -713,6 +733,7 @@ static bool runButtonAction(const uint8_t action) {
       MappedInputManager::requestControlCenterAction();
       return false;
     case CrossPointSettings::BTN_ACT_NIGHT_MODE:
+      if (slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_NIGHT_MODE)) return true;
       SETTINGS.screenInverted = SETTINGS.screenInverted ? 0 : 1;
       SETTINGS.saveToFile();
       // Night mode flips the panel's output polarity, so the whole frame is new
@@ -861,10 +882,14 @@ void setupDisplayAndFonts(bool seamless = false) {
   }
   fontCacheManager.setFontDecompressor(&fontDecompressor);
   renderer.setFontCacheManager(&fontCacheManager);
+#if !FREEINK_DEVICE_PICCO
   renderer.insertFont(NOTOSANS_14_FONT_ID, notosans14FontFamily);
 #ifndef OMIT_FONTS
   renderer.insertFont(NOTOSANS_12_FONT_ID, notosans12FontFamily);
   renderer.insertFont(NOTOSANS_16_FONT_ID, notosans16FontFamily);
+#endif
+#endif
+#ifndef OMIT_FONTS
   renderer.insertFont(NOTOSANS_18_FONT_ID, notosans18FontFamily);
 #endif                  // OMIT_FONTS
   applySystemUiFont();  // registers UI_10/UI_12 with the face from SETTINGS.systemFont
@@ -878,6 +903,20 @@ void setupDisplayAndFonts(bool seamless = false) {
 
 void setup() {
   BoardConfig::holdPowerRails();
+#if FREEINK_DEVICE_PICCO
+  // Keep the keep-alive latch held for as long as the device is on, not only
+  // across deep sleep. The pad hold lives in the RTC domain, so it rides through
+  // a software restart, a panic reboot or a watchdog reset; without it those
+  // resets float the pin for a few hundred milliseconds, the latch drops, and on
+  // battery the device powers off for good until the button is held.
+  if (const int8_t latch = BoardConfig::ACTIVE.power.latch0; latch >= 0) {
+    gpio_hold_en(static_cast<gpio_num_t>(latch));
+  }
+#endif
+  PowerTrace::begin();
+  HalPowerManager::setSleepStepHook([](const uint8_t step) {
+    PowerTrace::mark(static_cast<PowerTrace::Stage>(PowerTrace::SleepLatchHeld + step));
+  });
 
 #ifdef ENABLE_SERIAL_LOG
 #ifdef CROSSPOINT_WAIT_FOR_USB_SERIAL
@@ -932,6 +971,7 @@ void setup() {
   // injection bypasses the mask, so those presses still work for debugging.
   gpio.setMaskedButtons(configurableKeyMask());
   powerManager.begin();
+  PowerTrace::mark(PowerTrace::BootInputReady);
 
   // Board TX-power ceiling. It can only be set once WiFi has started, so it is
   // applied on every STA/AP start rather than at each place that brings WiFi up.
@@ -944,7 +984,18 @@ void setup() {
     WiFi.onEvent(applyTxCap, ARDUINO_EVENT_WIFI_AP_START);
   }
 
-  const auto wakeupReason = gpio.getWakeupReason();
+  auto wakeupReason = gpio.getWakeupReason();
+#if FREEINK_DEVICE_PICCO
+  const bool piccoUsbWake = esp_reset_reason() == ESP_RST_SW && piccoUsbWakeMagic == PICCO_USB_WAKE_MAGIC;
+  piccoUsbWakeMagic = 0;
+  if (piccoUsbWake) wakeupReason = HalGPIO::WakeupReason::PowerButton;
+  const bool piccoBatteryButtonWake =
+      !piccoUsbWake && wakeupReason == HalGPIO::WakeupReason::PowerButton && !gpio.isUsbConnected();
+  // Qualify the physical wake before mounting SD. The settings select which
+  // gesture is accepted after loading, even if the user has released by then.
+  const bool piccoWakeHeld =
+      piccoBatteryButtonWake && HalPowerManager::powerHeldThrough(gpio, SETTINGS.getPowerButtonDuration());
+#endif
   // Sample the wake hold now — a click wake is released within milliseconds of
   // boot — but defer the sleep-or-boot decision until SETTINGS is loaded below:
   // click-to-wake is a setting, and an X4 battery power-off cuts all power, so
@@ -970,6 +1021,8 @@ void setup() {
   if (freeink::PowerManager::wokeFromStuckRetry()) {
     powerManager.startDeepSleep(gpio);
   }
+
+  PowerTrace::mark(PowerTrace::BootWakeJudged);
 
   // X4 Pro and X4 Classic both map BTN_UP to GPIO0 — an ESP32-S3 boot strap — so
   // gate recovery on the non-strap Down key (GPIO7) to avoid a stuck-in-recovery loop.
@@ -997,6 +1050,7 @@ void setup() {
     return;
   }
 
+  PowerTrace::mark(PowerTrace::BootStorageUp);
   HalSystem::checkPanic();
 
   // Touch boards default the reader menu to the toolbar overlay instead of the
@@ -1008,6 +1062,14 @@ void setup() {
   }
   SETTINGS.loadFromFile();
   APP_STATE.loadFromFile();
+#if FREEINK_DEVICE_PICCO
+  const bool piccoHoldToWake = SETTINGS.piccoPowerButtonMode == CrossPointSettings::PICCO_POWER_HOLD;
+  if (piccoBatteryButtonWake && piccoWakeHeld != piccoHoldToWake && !gpio.isUsbConnected()) {
+    Storage.prepareForDeepSleep();
+    powerManager.startDeepSleep(gpio);
+  }
+#endif
+  PowerTrace::mark(PowerTrace::BootSettings);
   const bool isSleepWake = wakeupReason == HalGPIO::WakeupReason::PowerButton;
   const bool isPersistedSleepWake = isSleepWake && !APP_STATE.showBootScreen;
 
@@ -1220,7 +1282,9 @@ void setup() {
     activityManager.requestUpdateAndWait();
   }
 
+  PowerTrace::mark(PowerTrace::BootDisplay);
   BatteryLog::begin();
+  PowerTrace::mark(PowerTrace::Running);
 
   allowSleepAt = millis() + 2000;
   mappedInputManager.beginPowerInput(!isSilentReboot || suppressRestartPower, mappedInputManager.isPowerHeld());
@@ -1736,16 +1800,29 @@ bool checkLowBattery() {
   constexpr bool simulating = false;
 #endif
 
-  // On the cable there is nothing to protect against, and the reading is the
-  // charger's business anyway. Clear the latches so an unplug starts fresh.
-  if (!simulating && gpio.isCharging()) {
+#if FREEINK_DEVICE_PICCO
+  const auto status = powerManager.getPiccoBatteryStatus();
+  if (!simulating && !status.externalPowerKnown) return false;
+  const bool onExternalPower = status.externalPower;
+#else
+  const bool onExternalPower = gpio.isCharging();
+#endif
+  // On the cable there is nothing to protect against. Clear the latches so
+  // unplugging starts fresh.
+  if (!simulating && onExternalPower) {
     warnedLowBattery = false;
     warnedCriticalBattery = false;
     return false;
   }
 
+#if FREEINK_DEVICE_PICCO
+  if (!simulating && !status.millivoltsKnown) return false;
+  uint16_t pct = status.percentage;
+  uint16_t mv = status.millivoltsKnown ? status.millivolts : 0;
+#else
   uint16_t pct = powerManager.getBatteryPercentage();
   uint16_t mv = powerManager.getBatteryMillivolts();
+#endif
 #ifdef ENABLE_SERIAL_LOG
   if (simBatteryPct >= 0) pct = static_cast<uint16_t>(simBatteryPct);
   if (simBatteryMv >= 0) mv = static_cast<uint16_t>(simBatteryMv);
@@ -1765,6 +1842,13 @@ bool checkLowBattery() {
       GUI.drawPopup(renderer, tr(STR_BATTERY_SHUTDOWN));
     }
     delay(2000);  // long enough to read before the panel retains the sleep frame
+#if FREEINK_DEVICE_PICCO
+    // The two-second warning also lets USB power avert the shutdown.
+    if (!simulating && gpio.isUsbConnected()) {
+      activityManager.requestUpdate();
+      return true;
+    }
+#endif
     enterDeepSleep(false, "low-battery");
     return true;
   }
@@ -2466,11 +2550,10 @@ void loop() {
     return;
   }
   if (mappedInputManager.powerSleepClick()) {
-    enterDeepSleep();
+    enterDeepSleep(false, BoardConfig::isPicco() ? "power-off" : "other", BoardConfig::isPicco());
     return;
   }
-  const bool powerDoubleClickEnabled =
-      CrossPointSettings::hasPowerDoubleClick() && SETTINGS.doublePwrBtn != CrossPointSettings::IGNORE;
+  const bool powerDoubleClickEnabled = mappedInputManager.powerDoubleClickEnabled();
 
   // Sits with the other sleep guards, and after them: a device that is already
   // going to sleep for its own reasons does not need a battery toast first.
@@ -2505,7 +2588,9 @@ void loop() {
   if (!awaitingClickWindow && millis() >= allowSleepAt && mappedInputManager.powerSleepRequested()) {
     if (gpio.rawIsPressed(HalGPIO::BTN_DOWN)) return;
     mappedInputManager.consumePowerGesture();
-    runButtonAction(SETTINGS.pwrBtnLongAction);
+    if (!BoardConfig::isPicco() || SETTINGS.piccoPowerButtonMode == CrossPointSettings::PICCO_POWER_HOLD) {
+      runButtonAction(SETTINGS.pwrBtnLongAction);
+    }
     return;
   }
 

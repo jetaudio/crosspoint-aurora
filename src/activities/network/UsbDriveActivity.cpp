@@ -1,10 +1,12 @@
 #include "UsbDriveActivity.h"
 
+#include <LibraryBuilder.h>
 #include <Arduino.h>
 #include <HalStorage.h>
 #include <I18n.h>
 
 #include "MappedInputManager.h"
+#include "SdCardFontSystem.h"
 #include "SilentRestart.h"
 #include "components/UITheme.h"
 
@@ -17,6 +19,15 @@ void UsbDriveActivity::onEnter() {
 
   // Show the safety instructions before giving the raw SD card to the USB host.
   requestUpdateAndWait();
+#if FREEINK_DEVICE_PICCO
+  {
+    RenderLock lock(*this);
+    sdFontSystem.releaseForUsbDrive(renderer);
+  }
+#endif
+  // The host is about to add, remove or rename files behind our back: have the
+  // library re-scan the card the next time it opens, so copied books just appear.
+  library::markLibraryIndexDirty();
   if (!Storage.beginUsbDrive()) {
     LOG_ERR("USB", "Unable to start USB Drive");
     preparing = false;
@@ -91,6 +102,15 @@ void UsbDriveActivity::loop() {
   }
 
   const bool canExitWithInput = state == State::WaitingForHost || startFailed;
+  if (canExitWithInput && BoardConfig::isPicco()) {
+    int tx = 0;
+    int ty = 0;
+    const auto& metrics = UITheme::getInstance().getMetrics();
+    if (mappedInput.wasScreenTapped(tx, ty) && ty < metrics.topPadding + metrics.headerHeight) {
+      restartToHome();
+      return;
+    }
+  }
   if (canExitWithInput && (mappedInput.wasPressed(MappedInputManager::Button::Back) ||
                            mappedInput.wasPressed(MappedInputManager::Button::Power) || mappedInput.wasHomeGesture())) {
     if (mappedInput.wasPressed(MappedInputManager::Button::Power)) mappedInput.consumePowerGesture();

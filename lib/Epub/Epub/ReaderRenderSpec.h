@@ -26,6 +26,10 @@ struct ReaderRenderSpec {
   bool focusReadingEnabled = false;
   bool dropCapsEnabled = false;
   bool smallCapsFirstLine = false;
+  uint8_t dropCapLines = 3;
+
+  // Preserve the cache byte used before configurable sizes: 0 = off, 1 = three lines.
+  uint8_t dropCapCacheKey() const { return dropCapsEnabled ? (dropCapLines == 3 ? 1 : dropCapLines) : 0; }
 };
 
 // Stable signature for clipping anchors. Page-local word ordinals are valid
@@ -51,5 +55,6 @@ inline uint32_t readerRenderSpecSignature(const ReaderRenderSpec& spec) {
   mix(spec.embeddedStyle);
   mix(spec.imageRendering);
   mix(spec.focusReadingEnabled);
+  if (spec.dropCapCacheKey() > 1) mix(spec.dropCapCacheKey());
   return signature == 0 ? 1 : signature;
 }

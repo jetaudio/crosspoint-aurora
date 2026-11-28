@@ -23,16 +23,17 @@ constexpr char CUSTOM_SLEEP_TMP_BMP[] = "/sleep.bmp.tmp";
 constexpr char JPEG_SLEEP_TMP_PXC[] = "/sleep.bmp.pxc.tmp";
 constexpr char TRANSPARENT_SLEEP_ROOT_BMP[] = "/sleep-overlay.bmp";
 constexpr char TRANSPARENT_SLEEP_ROOT_PNG[] = "/sleep-overlay.png";
+constexpr int PICCO_NAV_BAR_HEIGHT = 42;
 constexpr size_t COPY_BUFFER_SIZE = 2048;
 constexpr uint8_t GRAYSCALE_PALETTE[] = {0, 0, 0, 0, 85, 85, 85, 0, 170, 170, 170, 0, 255, 255, 255, 0};
 
-RenderConfig fitImage(const ImageDimensions& dimensions, const GfxRenderer& renderer) {
+RenderConfig fitImage(const ImageDimensions& dimensions, const GfxRenderer& renderer, const int top = 0) {
+  const int viewHeight = renderer.getScreenHeight() - top;
   const float scale = std::min({static_cast<float>(renderer.getScreenWidth()) / dimensions.width,
-                                static_cast<float>(renderer.getScreenHeight()) / dimensions.height, 1.0f});
+                                static_cast<float>(viewHeight) / dimensions.height, 1.0f});
   const int width = std::max(1, std::min(renderer.getScreenWidth(), static_cast<int>(dimensions.width * scale)));
-  const int height = std::max(1, std::min(renderer.getScreenHeight(), static_cast<int>(dimensions.height * scale)));
-  RenderConfig config{(renderer.getScreenWidth() - width) / 2, (renderer.getScreenHeight() - height) / 2, width,
-                      height};
+  const int height = std::max(1, std::min(viewHeight, static_cast<int>(dimensions.height * scale)));
+  RenderConfig config{(renderer.getScreenWidth() - width) / 2, top + (viewHeight - height) / 2, width, height};
   config.useExactDimensions = true;
   return config;
 }
@@ -104,6 +105,20 @@ bool BmpViewerActivity::canSetSleepCover() const {
          (overlaySleepMode() && FsHelpers::hasPngExtension(filePath));
 }
 
+void BmpViewerActivity::drawViewerControls(const MappedInputManager::Labels& labels) const {
+  if (!BoardConfig::isPicco()) {
+    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    return;
+  }
+  const int width = renderer.getScreenWidth();
+  renderer.fillRect(0, 0, width, PICCO_NAV_BAR_HEIGHT, false);
+  renderer.drawText(UI_10_FONT_ID, 12, 12, tr(STR_ACTION_BACK));
+  if (currentImageIndex > 0) renderer.drawText(UI_10_FONT_ID, width / 2 - 5, 12, "<");
+  if (currentImageIndex >= 0 && currentImageIndex + 1 < static_cast<int>(siblingImages.size())) {
+    renderer.drawText(UI_10_FONT_ID, width * 5 / 6 - 5, 12, ">");
+  }
+}
+
 bool BmpViewerActivity::renderImage() {
   const bool jpeg = FsHelpers::hasJpgExtension(filePath);
   JpegToFramebufferConverter jpegDecoder;
@@ -114,7 +129,7 @@ bool BmpViewerActivity::renderImage() {
   if (!decoder.getDimensions(filePath, dimensions)) return false;
   if (dimensions.width <= 0 || dimensions.height <= 0) return false;
 
-  const auto config = fitImage(dimensions, renderer);
+  const auto config = fitImage(dimensions, renderer, BoardConfig::isPicco() ? PICCO_NAV_BAR_HEIGHT : 0);
   const bool hasPrevious = siblingImages.size() > 1 && currentImageIndex > 0;
   const bool hasNext = siblingImages.size() > 1 && currentImageIndex != -1 &&
                        currentImageIndex < static_cast<int>(siblingImages.size()) - 1;
@@ -122,7 +137,7 @@ bool BmpViewerActivity::renderImage() {
                                             hasPrevious ? "<" : "", hasNext ? ">" : "");
   const auto drawImage = [&]() {
     if (!decoder.decodeToFramebuffer(filePath, renderer, config)) return false;
-    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    drawViewerControls(labels);
     return true;
   };
 
@@ -176,7 +191,7 @@ void BmpViewerActivity::onEnter() {
       renderer.clearScreen();
       renderer.drawCenteredText(UI_10_FONT_ID, pageHeight / 2, tr(STR_FILE_OPEN_FAILED));
       const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
-      GUI.drawButtonHints(renderer, labels.btn1, "", "", "");
+      drawViewerControls(labels);
       renderer.displayBuffer(HalDisplay::HALF_REFRESH);
     }
     return;
@@ -192,25 +207,28 @@ void BmpViewerActivity::onEnter() {
     // 2. Parse headers to get dimensions
     if (bitmap.parseHeaders() == BmpReaderError::Ok) {
       int x, y;
+      const int viewTop = BoardConfig::isPicco() ? PICCO_NAV_BAR_HEIGHT : 0;
+      const int viewHeight = pageHeight - viewTop;
 
-      if (bitmap.getWidth() > pageWidth || bitmap.getHeight() > pageHeight) {
+      if (bitmap.getWidth() > pageWidth || bitmap.getHeight() > viewHeight) {
         float ratio = static_cast<float>(bitmap.getWidth()) / static_cast<float>(bitmap.getHeight());
-        const float screenRatio = static_cast<float>(pageWidth) / static_cast<float>(pageHeight);
+        const float screenRatio = static_cast<float>(pageWidth) / static_cast<float>(viewHeight);
 
         if (ratio > screenRatio) {
           // Wider than screen
           x = 0;
-          y = std::round((static_cast<float>(pageHeight) - static_cast<float>(pageWidth) / ratio) / 2);
+          y = std::round((static_cast<float>(viewHeight) - static_cast<float>(pageWidth) / ratio) / 2);
         } else {
           // Taller than screen
-          x = std::round((static_cast<float>(pageWidth) - static_cast<float>(pageHeight) * ratio) / 2);
+          x = std::round((static_cast<float>(pageWidth) - static_cast<float>(viewHeight) * ratio) / 2);
           y = 0;
         }
       } else {
         // Center small images
         x = (pageWidth - bitmap.getWidth()) / 2;
-        y = (pageHeight - bitmap.getHeight()) / 2;
+        y = (viewHeight - bitmap.getHeight()) / 2;
       }
+      y += viewTop;
 
       // 4. Prepare Rendering
       bool hasPrevious = (siblingImages.size() > 1 && currentImageIndex > 0);
@@ -223,15 +241,16 @@ void BmpViewerActivity::onEnter() {
       GUI.fillPopupProgress(renderer, popupRect, 50);
 
       renderer.clearScreen();
-      if (!renderer.drawBitmap(bitmap, x, y, pageWidth, pageHeight, 0, 0)) {
+      if (!renderer.drawBitmap(bitmap, x, y, pageWidth, viewHeight, 0, 0)) {
         renderer.clearScreen();
         renderer.drawCenteredText(UI_10_FONT_ID, pageHeight / 2, tr(STR_FILE_OPEN_FAILED));
+        drawViewerControls(labels);
         renderer.displayBuffer(HalDisplay::HALF_REFRESH);
         return;
       }
 
       // Draw UI hints on the base layer
-      GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+      drawViewerControls(labels);
       if (bitmap.hasGreyscale()) {
         const bool absolute = renderer.grayscaleCapabilities(HalDisplay::GrayscaleMode::Absolute).supported();
         if (absolute && !renderer.displayGrayscaleBase(HalDisplay::GrayscaleMode::Absolute)) return;
@@ -245,11 +264,11 @@ void BmpViewerActivity::onEnter() {
           }
           renderer.clearScreen(absolute ? 0xFF : 0x00);
           renderer.setRenderMode(mode);
-          if (!renderer.drawBitmap(bitmap, x, y, pageWidth, pageHeight, 0, 0)) {
+          if (!renderer.drawBitmap(bitmap, x, y, pageWidth, viewHeight, 0, 0)) {
             planesReady = false;
             break;
           }
-          GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+          drawViewerControls(labels);
           if (mode == GfxRenderer::GRAYSCALE_LSB) {
             renderer.copyGrayscaleLsbBuffers();
           } else {
@@ -262,12 +281,12 @@ void BmpViewerActivity::onEnter() {
         renderer.setRenderMode(GfxRenderer::BW);
         renderer.clearScreen();
         if (bitmap.rewindToData() != BmpReaderError::Ok ||
-            !renderer.drawBitmap(bitmap, x, y, pageWidth, pageHeight, 0, 0)) {
+            !renderer.drawBitmap(bitmap, x, y, pageWidth, viewHeight, 0, 0)) {
           LOG_ERR("BMP", "Failed to rewind bitmap to restore the BW framebuffer");
           renderer.drawCenteredText(UI_10_FONT_ID, pageHeight / 2, tr(STR_FILE_OPEN_FAILED));
           planesReady = false;
         }
-        GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+        drawViewerControls(labels);
         renderer.cleanupGrayscaleWithFrameBuffer();
         if (!planesReady) renderer.displayBuffer(HalDisplay::HALF_REFRESH);
       } else {
@@ -279,7 +298,7 @@ void BmpViewerActivity::onEnter() {
       renderer.clearScreen();
       renderer.drawCenteredText(UI_10_FONT_ID, pageHeight / 2, tr(STR_INVALID_BMP_FILE));
       const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
-      GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+      drawViewerControls(labels);
       renderer.displayBuffer(HalDisplay::HALF_REFRESH);
     }
 
@@ -289,7 +308,7 @@ void BmpViewerActivity::onEnter() {
     renderer.clearScreen();
     renderer.drawCenteredText(UI_10_FONT_ID, pageHeight / 2, tr(STR_FILE_OPEN_FAILED));
     const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
-    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+    drawViewerControls(labels);
     renderer.displayBuffer(HalDisplay::HALF_REFRESH);
   }
 }
@@ -462,6 +481,20 @@ void BmpViewerActivity::loop() {
   if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
     activityManager.goToFileBrowser(filePath);
     return;
+  }
+
+  if (BoardConfig::isPicco()) {
+    int x = 0;
+    int y = 0;
+    if (mappedInput.wasScreenTapped(x, y) && y < PICCO_NAV_BAR_HEIGHT) {
+      const int width = renderer.getScreenWidth();
+      if (x < width / 3) {
+        activityManager.goToFileBrowser(filePath);
+      } else {
+        openSibling(x < width * 2 / 3 ? -1 : 1);
+      }
+      return;
+    }
   }
 
   const auto swipe = mappedInput.wasSwipe();

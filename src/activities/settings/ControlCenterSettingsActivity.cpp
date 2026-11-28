@@ -5,6 +5,7 @@
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
+#include "util/SlideSwitch.h"
 
 namespace fui = freeink::ui;
 
@@ -27,20 +28,26 @@ ControlCenterSettingsActivity::ControlCenterSettingsActivity(GfxRenderer& render
     : UiListActivity("ControlCenterSettings", renderer, mappedInput) {}
 
 void ControlCenterSettingsActivity::onEnter() {
-  UiListActivity::onEnter();
-
+  rowCount_ = 0;
   for (int i = 0; i < ITEM_COUNT; i++) {
-    rowItems_[i].label = I18N.get(menuNames[i]);
-    rowItems_[i].actionValue = static_cast<int16_t>(i);
+    if ((menuNames[i] == StrId::STR_NIGHT_MODE && slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_NIGHT_MODE)) ||
+        (menuNames[i] == StrId::STR_TOUCH_TOGGLE && BoardConfig::isPicco())) {
+      continue;
+    }
+    tileRows_[rowCount_] = static_cast<uint8_t>(i);
+    rowItems_[rowCount_].label = I18N.get(menuNames[i]);
+    rowItems_[rowCount_].actionValue = static_cast<int16_t>(rowCount_);
+    ++rowCount_;
   }
+  UiListActivity::onEnter();
 }
 
 const char* ControlCenterSettingsActivity::headerTitle() const { return backHeader(StrId::STR_CAT_DISPLAY); }
 
 void ControlCenterSettingsActivity::activateIndex(const int index) {
-  if (index < 0 || index >= ITEM_COUNT) return;
+  if (index < 0 || index >= rowCount_) return;
   nav.selected = index;
-  uint8_t& flag = SETTINGS.*(menuFlags[index]);
+  uint8_t& flag = SETTINGS.*(menuFlags[tileRows_[index]]);
   flag = flag ? 0 : 1;
   SETTINGS.saveToFile();
   requestUpdate();
@@ -54,13 +61,13 @@ void ControlCenterSettingsActivity::buildScreen(UiScreen& screen) {
 
   // tr() hands back a pointer into the static string table, so the row can
   // hold it directly — no per-render std::string to build and free.
-  for (int i = 0; i < ITEM_COUNT; i++) {
-    rowItems_[i].value = SETTINGS.*(menuFlags[i]) ? tr(STR_SHOW) : tr(STR_HIDE);
+  for (int i = 0; i < rowCount_; i++) {
+    rowItems_[i].value = SETTINGS.*(menuFlags[tileRows_[i]]) ? tr(STR_SHOW) : tr(STR_HIDE);
   }
 
   fui::ListProps props;
   props.items = rowItems_;
-  props.count = static_cast<uint16_t>(ITEM_COUNT);
+  props.count = static_cast<uint16_t>(rowCount_);
   props.action = ACTION_ROW;
   props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
   props.valueInset = 8;

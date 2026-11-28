@@ -41,13 +41,8 @@ Built-in source fonts live in ignored `lib/EpdFont/fontsrc/`; conversion is
 documented in `lib/EpdFont/README`. Update the built-in definition, registration
 in `src/main.cpp`, and `src/fontIds.h` when adding one.
 
-SD fonts use [sd-card-fonts.md](../../docs/sd-card-fonts.md). Catalog
-`scriptGroups` and family `scripts` belong in `lib/EpdFont/scripts/sd-fonts.yaml`;
-conversion `intervals` describe glyph coverage, not browser grouping. Generate
-the manifest with `scripts/generate-font-manifest.py`; check
-`lib/EpdFont/scripts/cpfont_version.py` before changing binary/manifest contracts.
-Metadata-only changes preserve font bytes:
-release conversion downloads source fonts, so verify asset hashes before publishing.
+SD fonts are TrueType/OpenType files loaded at runtime; see
+[sd-card-fonts.md](../../docs/sd-card-fonts.md). There is no conversion step.
 
 ## Cache Management and Invalidation
 

@@ -1,106 +1,43 @@
 #pragma once
-#include <functional>
+#include <string>
 #include <vector>
 
 #include "./FileBrowserActivity.h"
 #include "RecentBooksStore.h"
 #include "activities/Activity.h"
-#include "components/CoverGridHomeUi.h"
 #include "util/ButtonNavigator.h"
 
-struct Rect;
+struct HomeHitLayout;
 
+// The Aurora home screen, per SETTINGS.homeLibraryStyle: a "Now Reading" card over a list
+// of recent books, or a cover-flow carousel of them. Either way above the bottom tab bar.
 class HomeActivity final : public Activity {
  private:
-  std::unique_ptr<CoverGridHomeUi> coverGridUi;
   ButtonNavigator buttonNavigator;
-  int selectorIndex = 0;
-  // Aurora navigation state (unused by legacy themes): Up/Down browse the content
-  // list; Left/Right switch bottom-bar tabs (handled by HomeTabBar).
-  int homeListIndex = 0;  // 0 = featured "Now Reading" card, 1.. = library row
+  // Up/Down browse the content list; Left/Right switch bottom-bar tabs (HomeTabBar).
+  // List home: 0 = featured "Now Reading" card, 1.. = library book. Carousel: the centred book.
+  int homeListIndex = 0;
   bool recentsLoading = false;
   bool recentsLoaded = false;
   bool firstRenderDone = false;
-  bool hasOpdsServers = false;
-  bool hasPlugins = false;
-  // The home "library" slot (index 2) shows Plugins while the plugin system is
-  // enabled, otherwise OPDS when a server is configured. NONE hides the slot.
-  // NetworkModeSelectionActivity lists OPDS in exactly the other cases.
-  HomeMenuItem slotItem() const {
-    if (hasPlugins) return HomeMenuItem::PLUGINS;
-    return hasOpdsServers ? HomeMenuItem::OPDS_BROWSER : HomeMenuItem::NONE;
-  }
-  bool hasContinueReading = false;
-  bool coverRendered = false;      // Track if cover has been rendered once
-  bool coverBufferStored = false;  // Track if cover buffer is stored
-  uint8_t* coverBuffer = nullptr;  // HomeActivity's own buffer for cover image
-  size_t coverBufferSize = 0;      // Bytes allocated to coverBuffer
-  // Output polarity the snapshot was taken in (night mode stores images pre-inverted).
-  bool coverBufferInverted = false;
-  // Logical rect last passed to drawRecentBookCover. The cover snapshot only
-  // needs to cover this region, not the entire framebuffer, so we cache the
-  // tile instead of all 48 KB. Set in render() before the call.
-  int coverRectX = 0;
-  int coverRectY = 0;
-  int coverRectW = 0;
-  int coverRectH = 0;
   std::vector<RecentBook> recentBooks;
-  const HomeMenuItem initialMenuItem;
-  const bool cleanInitialRefresh;
 
-  // Convert HomeMenuItem to menu index (used in onEnter)
-  static int menuItemToIndex(HomeMenuItem item, HomeMenuItem slot) {
-    int i = 0;
-    if (item == HomeMenuItem::FILE_BROWSER) return i;
-    ++i;
-    if (item == HomeMenuItem::LIBRARY) return i;
-    ++i;
-    if (slot != HomeMenuItem::NONE && item == slot) return i;
-    if (item == HomeMenuItem::PLUGINS) return 0;
-    if (slot != HomeMenuItem::NONE) ++i;
-    // File Transfer also opens the OPDS browser, so it returns there without its slot.
-    if (item == HomeMenuItem::FILE_TRANSFER || item == HomeMenuItem::OPDS_BROWSER) return i;
-    ++i;
-    if (item == HomeMenuItem::SETTINGS_MENU) return i;
-    return 0;
-  }
-
-  // Convert menu index to HomeMenuItem (used in loop)
-  static HomeMenuItem indexToMenuItem(int idx, HomeMenuItem slot) {
-    int i = 0;
-    if (idx == i++) return HomeMenuItem::FILE_BROWSER;
-    if (idx == i++) return HomeMenuItem::LIBRARY;
-    if (slot != HomeMenuItem::NONE && idx == i++) return slot;
-    if (idx == i++) return HomeMenuItem::FILE_TRANSFER;
-    if (idx == i) return HomeMenuItem::SETTINGS_MENU;
-    return HomeMenuItem::NONE;
-  }
-  void onRecentBookSelected(const std::string& path);
-  void onFileBrowserOpen();
-  void onLibraryOpen();
-  void onSettingsOpen();
-  void onFileTransferOpen();
-  void onOpdsBrowserOpen();
-  void onPluginsOpen();
-
-  int getMenuItemCount() const;
-  bool storeCoverBuffer();    // Store frame buffer for cover image
-  bool restoreCoverBuffer();  // Restore frame buffer from stored cover
-  void freeCoverBuffer();     // Free the stored cover buffer
+  // Books on the carousel's strip, as on the cover-flow homes it is modelled on.
+  static constexpr size_t CAROUSEL_BOOKS = 7;
   void loadRecentBooks(int maxBooks);
+  void fillFromLibrary(size_t maxBooks);
   void loadRecentCovers(int coverHeight);
-  void fillCoverGridFromLibrary();
-  void resolveGridCoverPaths();
-  void loadGridCover(RecentBook& book, int height, bool& showingLoading, Rect& popupRect);
+  // Touch handling for the library zone; true when the tap or swipe was consumed.
+  bool handleListTouch(const HomeHitLayout& hit, int listCount);
+  bool handleCarouselTouch(const HomeHitLayout& hit, int listCount);
 
  public:
+  // The menu item and refresh arguments belonged to the menu-driven home screens; the
+  // tab bar replaced that menu, so they are accepted for the callers' sake and unused.
   explicit HomeActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
-                        HomeMenuItem initialMenuItemValue = HomeMenuItem::NONE, bool cleanInitialRefresh = false)
-      : Activity("Home", renderer, mappedInput),
-        initialMenuItem(initialMenuItemValue),
-        cleanInitialRefresh(cleanInitialRefresh) {}
+                        HomeMenuItem /*initialMenuItem*/ = HomeMenuItem::NONE, bool /*cleanInitialRefresh*/ = false)
+      : Activity("Home", renderer, mappedInput) {}
   void onEnter() override;
-  void onExit() override;
   void loop() override;
   void render(RenderLock&&) override;
   bool isHomeActivity() const override { return true; }

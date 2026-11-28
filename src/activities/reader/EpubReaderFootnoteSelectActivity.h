@@ -32,6 +32,7 @@ class EpubReaderFootnoteSelectActivity final : public Activity {
   void performJump();
   bool drawHighlightWithSnapshot();
   void drawHints() const;
+  int backButtonTop() const;
 
   std::unique_ptr<Page> page;
   const int marginLeft;

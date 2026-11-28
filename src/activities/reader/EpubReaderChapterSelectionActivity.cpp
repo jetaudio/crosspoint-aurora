@@ -66,18 +66,6 @@ void EpubReaderChapterSelectionActivity::refreshTocWindow(const int start) {
     windowItems[i] = item;
   }
   windowStart = clamped;
-
-  struct PrewarmCtx {
-    const std::string* labels;
-    int count;
-  } prewarmCtx{windowLabels, windowCount};
-  renderer.prewarmFallbackText(
-      uiScaleSpec().bodyFontId,
-      [](const void* ctx, uint32_t i) -> const char* {
-        const auto* c = static_cast<const PrewarmCtx*>(ctx);
-        return i < static_cast<uint32_t>(c->count) ? c->labels[i].c_str() : nullptr;
-      },
-      &prewarmCtx, static_cast<uint32_t>(windowCount));
 }
 
 void EpubReaderChapterSelectionActivity::activateIndex(const int index) {

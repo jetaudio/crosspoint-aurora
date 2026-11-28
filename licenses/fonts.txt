@@ -7,7 +7,6 @@ Keep the applicable notices with copies that you distribute.
 The names below identify the source fonts.
 Some font licenses protect Reserved Font Names.
 These notices do not grant permission to use those names for modified fonts.
-Source revisions and font URLs are in lib/EpdFont/scripts/sd-fonts.yaml.
 
 ========================================================================
 Libron

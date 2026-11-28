@@ -15,7 +15,7 @@ class ControlCenterSettingsActivity final : public UiListActivity {
   // Rows, in the order the control center lays its tiles out.
   static constexpr int ITEM_COUNT = 6;
 
-  int listCount() const override { return ITEM_COUNT; }
+  int listCount() const override { return rowCount_; }
   const char* headerTitle() const override;
   void buildScreen(UiScreen& screen) override;
   void activateIndex(int index) override;
@@ -23,5 +23,7 @@ class ControlCenterSettingsActivity final : public UiListActivity {
   // Labels are fixed (set once in onEnter); only the Show/Hide value pointer is
   // refreshed per render, in place. Both point into the string table, so the
   // rows own no storage of their own.
+  int rowCount_ = 0;
+  uint8_t tileRows_[ITEM_COUNT]{};
   freeink::ui::ListItem rowItems_[ITEM_COUNT]{};
 };

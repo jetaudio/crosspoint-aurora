@@ -18,6 +18,7 @@ constexpr fui::ActionId ACTION_SLIDER = 1;
 constexpr fui::ActionId ACTION_STEP = 2;
 constexpr fui::ActionId ACTION_OK = 4;
 constexpr fui::ActionId ACTION_CHROME = 5;  // absorbs taps on the dialog body; no handler
+constexpr fui::ActionId ACTION_CANCEL = 6;
 // Fine/coarse step sizes for percent adjustments (buttons and -/+ tap zones).
 constexpr int kSmallStep = 1;
 constexpr int kLargeStep = 10;
@@ -96,6 +97,11 @@ void EpubReaderPercentSelectionActivity::loop() {
   // can't cancel the dialog or step the percent.
   const auto route = routeTouch(mappedInput, false, /*routeHeld=*/true);
   if (route.routed && app.invalidated()) requestUpdate();
+  if (route.event.action == ACTION_CANCEL) {
+    app.clearTapFlash();
+    cancel();
+    return;
+  }
   if (route) {
     if (route.event.dragPermille >= 0) draggingSlider = true;
     return;
@@ -169,6 +175,7 @@ void EpubReaderPercentSelectionActivity::buildPercentScreen(UiScreen& screen) {
   spec.sliderAction = ACTION_SLIDER;
   spec.stepAction = ACTION_STEP;
   spec.okAction = ACTION_OK;
+  spec.cancelAction = BoardConfig::isPicco() ? ACTION_CANCEL : 0;
   spec.chromeAction = ACTION_CHROME;
   spec.hintLine1 = hint1;
   spec.hintLine2 = hint2;

@@ -12,7 +12,6 @@ enum class BidiBaseDir : signed char { AUTO = -1, LTR = 0, RTL = 1 };
 }  // namespace BidiUtils
 
 class FontCacheManager;
-class SdCardFont;
 class TtfEpdFont;
 
 #include <array>
@@ -75,13 +74,8 @@ class GfxRenderer {
   uint32_t frameBufferSize = HalDisplay::BUFFER_SIZE;
   std::vector<uint8_t*> bwBufferChunks;
   std::map<int, EpdFontFamily> fontMap;
-  // Mutable because ensureSdCardFontReady() is const (called from layout code
-  // that holds a const GfxRenderer&) but triggers SD card reads and heap
-  // allocation inside the SdCardFont objects. Same pragmatic compromise as
-  // fontCacheManager_ below.
-  mutable std::map<int, SdCardFont*> sdCardFonts_;
-  // TTF (vector) fonts: rebuilt per page by ensureSdCardFontReady(). Mutable for
-  // the same reason as sdCardFonts_ (const layout path triggers a rebuild).
+  // TTF (vector) fonts. Mutable because the const layout/draw paths fault
+  // glyphs into the fonts' caches.
   mutable std::map<int, TtfEpdFont*> ttfFonts_;
 
   // Mutable because drawText() is const but needs to delegate scan-mode
@@ -140,17 +134,6 @@ class GfxRenderer {
   // call stays single-font (consistent bit depth, metrics, wrapping).
   int resolveTextFontId(int fontId, const char* text, EpdFontFamily::Style style) const;
 
-  // Batch-load `text`'s glyphs into an SD-card font's resident mini tables
-  // before a per-glyph measure/draw loop runs. Called when resolveTextFontId
-  // redirected a string to the SD fallback: UI screens (file browser, home)
-  // draw those strings without the reader's PrewarmScope, and every glyph
-  // would otherwise fault through SdCardFont::onGlyphMiss — one .cpfont file
-  // open + seek + read per glyph, per redraw, through an 8-slot overflow ring
-  // (#2725). One prewarm per string costs a single file open; re-measuring or
-  // re-drawing resident glyphs is a RAM-only subset check. No-op for built-in
-  // fonts.
-  void ensureSdGlyphsResident(int fontId, const char* text, EpdFontFamily::Style style, bool metadataOnly) const;
-
   void renderChar(const EpdFontFamily& fontFamily, uint32_t cp, int* x, int* y, bool pixelState,
                   EpdFontFamily::Style style) const;
   void freeBwBufferChunks();
@@ -178,39 +161,15 @@ class GfxRenderer {
   // font. Callers should clear the glyph cache afterward so stale bitmaps for
   // this id are not reused.
   void replaceFont(int fontId, EpdFontFamily font) { fontMap.insert_or_assign(fontId, font); }
-  // Clears both the flash-font map and any SD-font registration for fontId.
-  // Coupled to avoid dangling SdCardFont* in sdCardFonts_ when callers free
-  // the underlying SdCardFont and forget the SD-side unregister.
-  void removeFont(int fontId) {
-    fontMap.erase(fontId);
-    sdCardFonts_.erase(fontId);
-  }
+  void removeFont(int fontId) { fontMap.erase(fontId); }
   void setFontCacheManager(FontCacheManager* m) { fontCacheManager_ = m; }
   FontCacheManager* getFontCacheManager() const { return fontCacheManager_; }
-  // Batch-prewarm CJK fallback glyphs for a screenful of static strings in ONE
-  // SD pass. List screens redraw every visible row on each repaint; without an
-  // up-front batch each row's draw prewarms per-string, and under heap
-  // pressure (union merge disabled) each string evicts the previous one — SD
-  // reads on every repaint forever. Call once when the screen's strings are
-  // known (data load); later measures/draws become RAM-only subset hits.
-  // No-op when nothing routes to an SD fallback.
-  // The getter form fetches strings one at a time (allocation-free — callers
-  // must NOT build a concatenated std::string: its bare-new growth aborts on
-  // the heap-tight screens this exists for). A null getter result skips that
-  // index.
-  using TextGetter = const char* (*)(const void* ctx, uint32_t index);
-  void prewarmFallbackText(int fontId, TextGetter getter, const void* ctx, uint32_t textCount,
-                           EpdFontFamily::Style style = EpdFontFamily::REGULAR) const;
   bool isFontCacheScanning() const;
   const std::map<int, EpdFontFamily>& getFontMap() const { return fontMap; }
-  void registerSdCardFont(int fontId, SdCardFont* font) { sdCardFonts_[fontId] = font; }
-  void clearSdCardFonts() { sdCardFonts_.clear(); }
-  const std::map<int, SdCardFont*>& getSdCardFonts() const { return sdCardFonts_; }
-  bool isSdCardFont(int fontId) const { return sdCardFonts_.count(fontId) > 0; }
   // TTF (vector) fonts rendered via TtfEpdFont/FreeInkFont. Registered like an
-  // ordinary EpdFontFamily (insertFont), plus tracked here so ensureSdCardFontReady()
-  // rebuilds their per-page glyph set on demand — the eager analogue of the SD
-  // font prewarm. The TtfEpdFont is owned by the caller (SdCardFontSystem).
+  // ordinary EpdFontFamily (insertFont), plus tracked here so the font cache
+  // manager can prewarm and release their glyph caches. The TtfEpdFont is owned
+  // by the caller (SdCardFontSystem).
   void registerTtfFont(int fontId, TtfEpdFont* font) { ttfFonts_[fontId] = font; }
   void unregisterTtfFont(int fontId) { ttfFonts_.erase(fontId); }
   const std::map<int, TtfEpdFont*>& getTtfFonts() const { return ttfFonts_; }
@@ -234,17 +193,6 @@ class GfxRenderer {
     return fontVariantProvider_.load && fontVariantProvider_.load(fontVariantProvider_.ctx, fontId) &&
            fontMap.count(fontId) != 0;
   }
-  // Ensure SD card font glyph data is loaded for the given text. Called from layout code
-  // (which holds a const GfxRenderer&) before measuring word widths. Safe to call on non-SD fonts (no-op).
-  // styleMask: bitmask of styles to prepare (bit 0=regular, 1=bold, 2=italic, 3=bold-italic).
-  void ensureSdCardFontReady(int fontId, const char* utf8Text, uint8_t styleMask = 0x0F) const;
-  // Packed variant for the paragraph layout path: each segment holds
-  // consecutive NUL-terminated words (WordStore chunks), so a whole paragraph
-  // is scanned without materializing per-word strings.
-  void ensureSdCardFontReady(int fontId, const char* const* segments, const size_t* segmentLens, size_t segmentCount,
-                             bool includeSpace, bool includeHyphen, uint8_t styleMask = 0x0F,
-                             bool includeSmallCaps = false) const;
-
   // Orientation control (affects logical width/height and coordinate transforms)
   void setOrientation(const Orientation o) { orientation = o; }
   Orientation getOrientation() const { return orientation; }
@@ -383,7 +331,7 @@ class GfxRenderer {
   void writeFramebufferRegion(int x, int y, int w, int h, const uint8_t* src);
 
   // Text
-  // Layout may use advance-only SD font tables; rendered measurement includes kerning and ligatures.
+  // Rendered measurement includes kerning and ligatures.
   enum class TextMeasureMode { Layout, Rendered };
   int getTextWidth(int fontId, const char* text, EpdFontFamily::Style style = EpdFontFamily::REGULAR,
                    BidiUtils::BidiBaseDir baseDir = BidiUtils::BidiBaseDir::AUTO) const;
@@ -399,6 +347,8 @@ class GfxRenderer {
   // enlarged cap and the text inset around it. Returns false if the glyph is missing.
   bool getGlyphBox(int fontId, uint32_t cp, EpdFontFamily::Style style, int& width, int& height, int& top,
                    int& advanceX) const;
+  // True when the font itself covers cp; getGlyphBox answers with the replacement glyph instead.
+  bool fontHasCodepoint(int fontId, uint32_t cp, EpdFontFamily::Style style) const;
   void drawScaledGlyph(int fontId, uint32_t cp, EpdFontFamily::Style style, uint8_t scale, int x, int yTop,
                        bool black = true) const;
   // Draws one glyph at scale256/256 of its size with its baseline at baselineY (drop caps).

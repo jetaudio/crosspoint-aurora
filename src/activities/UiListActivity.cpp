@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "MappedInputManager.h"
+#include "components/PiccoTapPager.h"
 #include "components/UITheme.h"
 #if FREEINK_CAP_TOUCH
 #include "components/UiAppHelpers.h"
@@ -159,6 +160,11 @@ bool UiListActivity::routeListTouch() {
   // No pressed-state repaint: the render it triggers would drop a slow tap's
   // release inside the uiReady window (tap-to-activate needed two taps), and
   // it costs a second e-ink refresh per tap.
+  if (route.event.action == PiccoTapPager::ACTION) {
+    auto& n = activeNav();
+    n.requestScroll(route.event.value * n.inputPageRows());
+    requestUpdate();
+  }
   if (route.routed && app.invalidated()) requestUpdate();
   return static_cast<bool>(route);  // dispatched to the action handler
 }
@@ -182,7 +188,7 @@ void UiListActivity::loop() {
   // bottom half = down). The T5S3's etched glass makes swipes unreliable, so
   // every swipe action needs a tap equivalent; rows lose only their rightmost
   // sliver of tap area.
-  if (mappedInput.hasTouch()) {
+  if (!BoardConfig::isPicco() && mappedInput.hasTouch()) {
     int tx = 0;
     int ty = 0;
     if (mappedInput.wasScreenTapped(tx, ty) && tx >= renderer.getScreenWidth() - kPageTapStripW) {
@@ -250,6 +256,7 @@ void UiListActivity::syncListViewport(UiScreen& screen, fui::ListProps& props, c
   // never scroll.
   const bool following = n.followOnBuild.load();
 
+  PiccoTapPager::reserveForList(screen, props);
   screen.syncListViewport(n, props, listCount(), selectionOffset);
 
   // When the selection is already visible in the current viewport (based on

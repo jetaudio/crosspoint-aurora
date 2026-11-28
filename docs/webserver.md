@@ -119,7 +119,7 @@ not returned by the API.
 ### Fonts
 
 The Fonts page lists installed SD-card font families and lets you upload
-`.cpfont` files, plus `.ttf` and `.otf` files on devices with external RAM.
+`.ttf` and `.otf` files on devices with external RAM.
 Choose the folder that contains one font family; the picker selects folders,
 not single files. The server validates the font family name, filename, and
 font magic bytes before accepting the upload.

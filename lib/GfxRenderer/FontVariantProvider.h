@@ -2,7 +2,7 @@
 
 #include <cmath>
 
-// Sized variants of the reader font (built-in, installed .cpfont, or vector).
+// Sized variants of the reader font (built-in or vector).
 // resolve returns a registered font id, or 0 when unavailable; load re-registers
 // a cached id after eviction or reboot, returning false when unavailable.
 struct FontVariantProvider {

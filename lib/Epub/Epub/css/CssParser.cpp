@@ -532,7 +532,7 @@ bool decodeStyleWire(const uint8_t (&in)[STYLE_WIRE_BYTES], CssStyle& style) {
   const uint8_t display = in[offset++];
   const uint8_t verticalAlign = in[offset++];
   const uint8_t listStyleType = in[offset++];
-  if (display > static_cast<uint8_t>(CssDisplay::None) || verticalAlign > static_cast<uint8_t>(CssVerticalAlign::Sub) ||
+  if (display > static_cast<uint8_t>(CssDisplay::Inline) || verticalAlign > static_cast<uint8_t>(CssVerticalAlign::Sub) ||
       listStyleType > static_cast<uint8_t>(CssListStyleType::None)) {
     return false;
   }
@@ -1026,7 +1026,18 @@ void CssParser::parseDeclarationIntoStyle(std::string_view decl, CssStyle& style
       style.defined.imageWidth = 1;
     }
   } else if (iequalsAscii(name, "display")) {
-    style.display = iequalsAscii(value, "none") ? CssDisplay::None : CssDisplay::Block;
+    // Inline-level values stay distinct from block-level ones: a span styled
+    // `display: block` breaks the line, one styled `display: inline` must not.
+    if (iequalsAscii(value, "none")) {
+      style.display = CssDisplay::None;
+    } else if (iequalsAscii(value, "inline") || iequalsAscii(value, "inline-block") ||
+               iequalsAscii(value, "inline-flex") || iequalsAscii(value, "inline-grid") ||
+               iequalsAscii(value, "inline-table") || iequalsAscii(value, "contents") ||
+               iequalsAscii(value, "ruby") || iequalsAscii(value, "ruby-text")) {
+      style.display = CssDisplay::Inline;
+    } else {
+      style.display = CssDisplay::Block;
+    }
     style.defined.display = 1;
   } else if (iequalsAscii(name, "direction")) {
     if (iequalsAscii(value, "rtl")) {

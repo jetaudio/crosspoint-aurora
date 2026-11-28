@@ -111,13 +111,13 @@ One exception to "always go through a host": `KeyboardEntryActivity` drives the 
 
 ## Global gestures: do not reimplement these
 
-Three gestures are handled once, for every screen. Activities must not add their own edge-swipe handling:
+The input layer supplies these edge gestures on supported boards. BOOX Picco also provides tap controls for screen navigation.
 
 | Gesture | Trigger | Where it is handled |
 |---|---|---|
 | Back | Right-swipe starting in the left 25% of the screen | Folded into `Button::Back`, so the existing `wasPressed(Button::Back)` in your activity already fires |
 | Home | Up-swipe starting in the bottom 14% | `ActivityManager::loop()`; pops to Home (activities can override via `handleHomeGesture()`) |
-| Menu | Down-swipe starting in the top 14% | Activities that have a menu check `wasMenuGesture()` themselves (the reader does this) |
+| Control Center | Down-swipe starting in the top 14% | `ActivityManager::loop()` opens Control Center before dispatching input to the current activity |
 
 Because the back gesture arrives as `Button::Back`, most button-era activities gain back-swipe support with zero changes.
 

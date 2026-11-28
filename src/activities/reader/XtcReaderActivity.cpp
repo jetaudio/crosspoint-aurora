@@ -33,7 +33,7 @@ bool XtcReaderActivity::loadBook() {
 }
 
 void XtcReaderActivity::openChapterSelection() {
-  if (xtc && xtc->hasChapters() && !xtc->getChapters().empty()) {
+  if (xtc && (BoardConfig::isPicco() || (xtc->hasChapters() && !xtc->getChapters().empty()))) {
     startActivityForResult(std::make_unique<XtcReaderChapterSelectionActivity>(renderer, mappedInput, xtc, currentPage),
                            [this](const ActivityResult& result) {
                              if (!result.isCancelled) {
@@ -52,7 +52,9 @@ bool XtcReaderActivity::handleFormatInput() {
   // Enter chapter selection activity on Confirm release or touch menu gesture
   const bool touchMenu = ReaderUtils::isTouchMenuGesture(renderer, mappedInput);
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm) || touchMenu) {
-    if (touchMenu && xtc->hasChapters() && !xtc->getChapters().empty()) haptic_feedback::touchAction();
+    if (touchMenu && (BoardConfig::isPicco() || (xtc->hasChapters() && !xtc->getChapters().empty()))) {
+      haptic_feedback::touchAction();
+    }
     openChapterSelection();
     return true;
   }

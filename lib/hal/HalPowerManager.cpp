@@ -5,6 +5,7 @@
 #include <PowerManager.h>
 #include <WiFi.h>
 #include <esp_sleep.h>
+#include <esp_system.h>
 #include <soc/soc_caps.h>
 
 #include <cassert>
@@ -26,6 +27,12 @@
 #endif
 
 HalPowerManager powerManager;  // Singleton instance
+
+static HalPowerManager::SleepStepHook sleepStepHook = nullptr;
+void HalPowerManager::setSleepStepHook(const SleepStepHook hook) { sleepStepHook = hook; }
+static void sleepStep(const uint8_t step) {
+  if (sleepStepHook) sleepStepHook(step);
+}
 
 // GPIO13 controls the X4 battery latch and the X3 SD power rail on the C3
 // Xteink boards. Other boards use it for unrelated signals, including the
@@ -81,6 +88,10 @@ void HalPowerManager::begin() {
   normalFreq = getCpuFrequencyMhz();
   modeMutex = xSemaphoreCreateMutex();
   assert(modeMutex != nullptr);
+#if FREEINK_DEVICE_PICCO
+  piccoBatteryMutex_ = xSemaphoreCreateMutex();
+  assert(piccoBatteryMutex_ != nullptr);
+#endif
 }
 
 void HalPowerManager::setPowerSaving(bool enabled) {
@@ -122,7 +133,42 @@ void HalPowerManager::setPowerSaving(bool enabled) {
   xSemaphoreGive(modeMutex);
 }
 
-void HalPowerManager::startDeepSleep(HalGPIO& gpio, const bool powerOff, const bool wakeOnHeldButton) const {
+// Light sleep arms the power pin as a LOW-level GPIO wake, and that interrupt type
+// outlives the sleep that set it. pinMode() re-enables the pin's interrupt with
+// whatever type it finds, so the first pinMode() of the sleep path (the release
+// polls below and in the SDK) would turn a press during teardown into a
+// level-interrupt storm for as long as the button is down.
+static void retirePowerButtonWakeInterrupt() {
+  const int8_t pin = BoardConfig::ACTIVE.input.power;
+  if (pin < 0) return;
+  const auto g = static_cast<gpio_num_t>(pin);
+  gpio_wakeup_disable(g);
+  gpio_set_intr_type(g, GPIO_INTR_DISABLE);
+  gpio_intr_disable(g);
+}
+
+// Blocks until the power button has read released for POWER_QUIET_MS in a row,
+// or for at most the SDK's release-wait bound.
+static void settlePowerButtonForSleep() {
+  constexpr uint32_t POWER_QUIET_MS = 300;
+  if (BoardConfig::ACTIVE.input.power < 0) return;
+  const uint32_t start = millis();
+  uint32_t quietSince = start;
+  while (true) {
+    const uint32_t now = millis();
+    if (freeink::PowerManager::powerButtonHeld()) {
+      quietSince = now;
+    } else if (now - quietSince >= POWER_QUIET_MS) {
+      return;
+    }
+    if (now - start >= freeink::PowerManager::RELEASE_WAIT_MAX_MS) return;
+    delay(10);
+  }
+}
+
+void HalPowerManager::startDeepSleep(HalGPIO& gpio, const bool powerOff, const bool restartForUsbWake) const {
+  retirePowerButtonWakeInterrupt();
+
   // Unmount the card while it is still powered and its bus is still up. Every
   // sleep write is already done by the time we get here (enterDeepSleep()'s last
   // one is the Quick Resume frame). Must precede BOTH the Xteink GPIO13 drop
@@ -187,6 +233,37 @@ void HalPowerManager::startDeepSleep(HalGPIO& gpio, const bool powerOff, const b
     gpio_hold_en(g);
   }
 
+  sleepStep(0);
+
+  const auto tryShipMode = [&] {
+    if (!powerOff || restartForUsbWake) return;
+    // Never open the BATFET while a key is down. A key wired to /QON (T5 S3,
+    // next to the PWR button) that is released mid-teardown and pressed again
+    // would be LOW at the moment of the write: the charger counts that press
+    // toward its ship-mode exit and closes the BATFET again a fraction of a
+    // second later. The rail dips instead of dying, and the ESP either rides
+    // through it into a deep sleep only BOOT can wake, or comes out of the dip
+    // without a clean reset -- either way it looks hung until RST.
+    const int8_t powerPin = BoardConfig::ACTIVE.input.power;
+    const bool picco = BoardConfig::isPicco();
+    const uint64_t keys = picco && powerPin >= 0 ? (1ULL << powerPin) : directKeyMask();
+    const bool keysReleased = waitForKeysReleased(keys, SHIP_MODE_KEY_WAIT_MS);
+    if (keysReleased && gpio.enterChargerShipMode()) {
+      delay(500);
+    }
+    // Still alive: USB power, no charger, a key held throughout, or the charger
+    // left ship mode on its own. Let the keys wake this sleep as well as BOOT,
+    // so the button that just asked for "off" can also bring the board back --
+    // but only once released, or a held key would wake it on the spot.
+    // Picco already has its dedicated Power wake pin and keeps page keys out of the wake mask.
+    if (keysReleased && !picco) freeink::PowerManager::setExtraWakePins(keys);
+  };
+
+#if FREEINK_DEVICE_PICCO
+  // The charger uses the shared I2C bus. Send the command before parking GPIO0.
+  tryShipMode();
+#endif
+
   // Cut the gated peripheral rails (touch/SD/EPD on boards like the Sticky) and
   // hold the enables off through deep sleep — otherwise the GT911 and SD card
   // stay powered all through "off" and drain the battery. No-op on boards with
@@ -195,6 +272,7 @@ void HalPowerManager::startDeepSleep(HalGPIO& gpio, const bool powerOff, const b
   // deep-sleep command while its rail is still up (enterDeepSleep() in main.cpp
   // guarantees that ordering).
   freeink::PowerManager::powerDownRailsForSleep();
+  sleepStep(1);
 
 #if FREEINK_DEVICE_PAPERMONO
   // Its power button is behind the M5PM1 PMIC rather than an ESP GPIO, so
@@ -210,36 +288,25 @@ void HalPowerManager::startDeepSleep(HalGPIO& gpio, const bool powerOff, const b
   freeink::metalio::powerOff();
 #endif
 
-  if (powerOff) {
-    // Everything above has already parked the panel, the card and the rails, so
-    // the state on the pack side is the same one a sleep would leave. On
-    // battery the write below is the last thing this boot executes. The delay
-    // covers the BATFET turn-off time; if we are still here after it the board
-    // is on USB (or has no such charger) and sleeps normally instead.
-    //
-    // Never open the BATFET while a key is down. A key wired to /QON (T5 S3,
-    // next to the PWR button) that is released mid-teardown and pressed again
-    // would be LOW at the moment of the write: the charger counts that press
-    // toward its ship-mode exit and closes the BATFET again a fraction of a
-    // second later. The rail dips instead of dying, and the ESP either rides
-    // through it into a deep sleep only BOOT can wake, or comes out of the dip
-    // without a clean reset -- either way it looks hung until RST.
-    const uint64_t keys = directKeyMask();
-    const bool keysReleased = waitForKeysReleased(keys, SHIP_MODE_KEY_WAIT_MS);
-    if (keysReleased && gpio.enterChargerShipMode()) {
-      delay(500);
-    }
-    // Still alive: USB power, no charger, a key held throughout, or the charger
-    // left ship mode on its own. Let the keys wake this sleep as well as BOOT,
-    // so the button that just asked for "off" can also bring the board back --
-    // but only once released, or a held key would wake it on the spot.
-    if (keysReleased) freeink::PowerManager::setExtraWakePins(keys);
-  }
+#if !FREEINK_DEVICE_PICCO
+  tryShipMode();
+#endif
 
-  if (wakeOnHeldButton) {
-    freeink::PowerManager::armPowerButtonWakeup();
-    freeink::PowerManager::deepSleep();
+  if (restartForUsbWake) {
+    // A validated USB wake may have released during teardown. Restart directly
+    // instead of arming deep sleep on a level that may already be idle.
+    esp_restart();
   }
+  // A second press while the device is still on its way down must not become this
+  // sleep's wake. Arming the level wake on a line that is down, or that bounces as
+  // the press ends, wakes the chip within milliseconds of the rails being cut:
+  // the panel and the card have not discharged, the boot that follows brings them
+  // up from a half-off state, and the device sits on the sleep screen looking
+  // hung. Wait for the button to stay released, which also guarantees the rails
+  // a minimum off-time before anything can wake the board. Bounded like the SDK's
+  // own release wait, whose stuck-line handling still deals with a genuine hold.
+  settlePowerButtonForSleep();
+  sleepStep(2);
   // Waits for the power button to be physically released (so holding it doesn't
   // immediately wake the device again), then arms the wake source and sleeps.
   freeink::PowerManager::deepSleepUntilPowerButton();
@@ -250,39 +317,79 @@ void HalPowerManager::startDeepSleep(HalGPIO& gpio, const bool powerOff, const b
 // charge progress are only seen when the timer fires.
 static constexpr uint64_t USB_HOLD_POLL_US = 30ULL * 1000 * 1000;
 
-bool HalPowerManager::holdWhileUsbPowered(HalGPIO& gpio, void (*onStatus)(bool charging, uint16_t percent)) const {
+bool HalPowerManager::powerHeldThrough(HalGPIO& gpio, const uint16_t durationMs) {
+  const auto started = millis();
+  while (gpio.isPowerButtonPhysicallyPressed()) {
+    if (millis() - started >= durationMs) return true;
+    delay(5);
+  }
+  return false;
+}
+
+bool HalPowerManager::holdWhileUsbPowered(HalGPIO& gpio, const bool holdToWake, const uint16_t thresholdMs,
+                                          void (*onStatus)(const BatteryMonitor::Status&)) const {
   if (!gpio.isUsbConnected()) return false;
   LOG_DBG("PWR", "USB power present, holding in light sleep");
   const auto powerPin = static_cast<gpio_num_t>(BoardConfig::ACTIVE.input.power);
   // The press that requested sleep may still be down; it must not end the hold.
   while (digitalRead(powerPin) == LOW) delay(10);  // Picco power button is active-low
-  const BatteryMonitor battery;
-  int lastCharging = -1;
-  int lastPercent = -1;
+  int lastChargeState = -1;
+  int lastPercent = -2;
   while (gpio.isUsbConnected()) {
-    const bool charging = battery.isCharging();
-    const uint16_t percent = getBatteryPercentage();
-    if (static_cast<int>(charging) != lastCharging || percent != lastPercent) {
-      lastCharging = charging;
+    const auto status = getPiccoBatteryStatus();
+    const int chargeState = status.chargeComplete ? 2 : status.charging ? 1 : 0;
+    const int percent = status.percentageKnown ? status.percentage : -1;
+    if (chargeState != lastChargeState || percent != lastPercent) {
+      lastChargeState = chargeState;
       lastPercent = percent;
-      onStatus(charging, percent);
+      onStatus(status);
     }
     esp_sleep_enable_timer_wakeup(USB_HOLD_POLL_US);
     gpio_wakeup_enable(powerPin, GPIO_INTR_LOW_LEVEL);
     esp_sleep_enable_gpio_wakeup();
-    esp_light_sleep_start();
+    const bool wokeOnPower = esp_light_sleep_start() == ESP_OK && esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_GPIO;
     gpio_wakeup_disable(powerPin);
     // gpio_wakeup_disable() keeps the LOW_LEVEL type, and a later pinMode() would
     // enable it as an interrupt that storms while the button is held.
     gpio_set_intr_type(powerPin, GPIO_INTR_DISABLE);
     esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
-    if (digitalRead(powerPin) == LOW) return true;
+    if (wokeOnPower && powerHeldThrough(gpio, thresholdMs) == holdToWake) return true;
+    // A rejected hold is still down. Retire it before arming a level wake again.
+    while (gpio.isUsbConnected() && digitalRead(powerPin) == LOW) delay(10);
   }
   return false;
 }
 #endif
 
+#if FREEINK_DEVICE_PICCO
+BatteryMonitor::Status HalPowerManager::getPiccoBatteryStatus() const {
+  if (!piccoBatteryMutex_) return BatteryMonitor{}.readStatus();
+  xSemaphoreTake(piccoBatteryMutex_, portMAX_DELAY);
+  const auto now = millis();
+  if (!piccoBatteryPolled_ || now - piccoBatteryPollMs_ >= BATTERY_POLL_MS) {
+    piccoBatteryPollMs_ = now;
+    piccoBatteryPolled_ = true;
+    BatteryMonitor::Status status = BatteryMonitor{}.readStatus();
+    if (status.chargeComplete) {
+      status.percentage = 100;
+      status.percentageKnown = true;
+    } else if (!status.percentageKnown) {
+      // Retain the last value for the small status icon. The monitor and
+      // low-battery protection still see that the current sample is invalid.
+      status.percentage = piccoBatteryStatus_.percentage;
+    }
+    piccoBatteryStatus_ = status;
+  }
+  const auto status = piccoBatteryStatus_;
+  xSemaphoreGive(piccoBatteryMutex_);
+  return status;
+}
+#endif
+
 uint16_t HalPowerManager::getBatteryPercentage() const {
+#if FREEINK_DEVICE_PICCO
+  return getPiccoBatteryStatus().percentage;
+#else
   static const BatteryMonitor battery;
 
   // A BQ27220 derives its percentage from RemainingCapacity / FullChargeCapacity,
@@ -322,9 +429,14 @@ uint16_t HalPowerManager::getBatteryPercentage() const {
     _batteryCachedPercent = (_batteryCachedPercent * 9 + battery.readPercentage() * 10) / 10;
   }
   return _batteryCachedPercent / 10;
+#endif
 }
 
 uint16_t HalPowerManager::getBatteryMillivolts() const {
+#if FREEINK_DEVICE_PICCO
+  const auto status = getPiccoBatteryStatus();
+  return status.millivoltsKnown ? status.millivolts : 0;
+#else
   static const BatteryMonitor battery;
   const unsigned long now = millis();
   if (_millivoltsLastPollMs != 0 && (now - _millivoltsLastPollMs) < BATTERY_POLL_MS) {
@@ -336,6 +448,7 @@ uint16_t HalPowerManager::getBatteryMillivolts() const {
     _batteryCachedMillivolts = status.millivolts;
   }
   return _batteryCachedMillivolts;
+#endif
 }
 
 HalPowerManager::Lock::Lock() {

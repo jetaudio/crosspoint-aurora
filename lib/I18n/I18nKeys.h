@@ -10,6 +10,8 @@ extern const char STRINGS_EN_DATA[];
 extern const uint16_t OFFSETS_EN[];
 extern const char STRINGS_AR_DATA[];
 extern const uint16_t OFFSETS_AR[];
+extern const char STRINGS_AZ_DATA[];
+extern const uint16_t OFFSETS_AZ[];
 extern const char STRINGS_BE_DATA[];
 extern const uint16_t OFFSETS_BE[];
 extern const char STRINGS_BG_DATA[];
@@ -80,38 +82,39 @@ extern const uint16_t OFFSETS_VI[];
 enum class Language : uint8_t {
   EN  = 0,  // en
   AR  = 1,  // ar
-  BE  = 2,  // be
-  BG  = 3,  // bg
-  BS  = 4,  // bs
-  CA  = 5,  // ca
-  CAV = 6,  // ca-valencia
-  CS  = 7,  // cs
-  DA  = 8,  // da
-  DE  = 9,  // de
-  ES  = 10,  // es
-  FA  = 11,  // fa
-  FI  = 12,  // fi
-  FR  = 13,  // fr
-  HE  = 14,  // he
-  HU  = 15,  // hu
-  ID  = 16,  // id
-  IT  = 17,  // it
-  KK  = 18,  // kk
-  LT  = 19,  // lt
-  NB  = 20,  // nb
-  NL  = 21,  // nl
-  OOK = 22,  // ook
-  PL  = 23,  // pl
-  PT  = 24,  // pt-BR
-  P2  = 25,  // pt-PT
-  RO  = 26,  // ro
-  RU  = 27,  // ru
-  SK  = 28,  // sk
-  SI  = 29,  // sl
-  SV  = 30,  // sv
-  TR  = 31,  // tr
-  UK  = 32,  // uk
-  VI  = 33,  // vi
+  AZ  = 2,  // az
+  BE  = 3,  // be
+  BG  = 4,  // bg
+  BS  = 5,  // bs
+  CA  = 6,  // ca
+  CAV = 7,  // ca-valencia
+  CS  = 8,  // cs
+  DA  = 9,  // da
+  DE  = 10,  // de
+  ES  = 11,  // es
+  FA  = 12,  // fa
+  FI  = 13,  // fi
+  FR  = 14,  // fr
+  HE  = 15,  // he
+  HU  = 16,  // hu
+  ID  = 17,  // id
+  IT  = 18,  // it
+  KK  = 19,  // kk
+  LT  = 20,  // lt
+  NB  = 21,  // nb
+  NL  = 22,  // nl
+  OOK = 23,  // ook
+  PL  = 24,  // pl
+  PT  = 25,  // pt-BR
+  P2  = 26,  // pt-PT
+  RO  = 27,  // ro
+  RU  = 28,  // ru
+  SK  = 29,  // sk
+  SI  = 30,  // sl
+  SV  = 31,  // sv
+  TR  = 32,  // tr
+  UK  = 33,  // uk
+  VI  = 34,  // vi
   _COUNT
 };
 
@@ -140,10 +143,10 @@ enum class StrId : uint16_t {
   STR_TAB_TRANSFER,
   STR_PAGE_LABEL,
   STR_CONTINUE_READING,
-  STR_RESUME,
   STR_NO_OPEN_BOOK,
   STR_START_READING,
   STR_NO_FILES_FOUND,
+  STR_FOLDER,
   STR_SELECT_CHAPTER,
   STR_TOOL_CONTENTS,
   STR_TOOL_TEXT,
@@ -169,6 +172,8 @@ enum class StrId : uint16_t {
   STR_DICT_READ_FAILED,
   STR_DICT_DECOMPRESS_ERROR,
   STR_DICT_LOW_MEMORY,
+  STR_DICT_HISTORY_FULL,
+  STR_DICT_RESTORE_FAILED,
   STR_WIFI_NETWORKS,
   STR_NO_NETWORKS,
   STR_NETWORKS_FOUND,
@@ -218,6 +223,8 @@ enum class StrId : uint16_t {
   STR_CAT_READER,
   STR_CAT_CONTROLS,
   STR_CAT_SYSTEM,
+  STR_SETTINGS_GENERAL,
+  STR_SETTINGS_NETWORK,
   STR_CAT_DEVICE,
   STR_SEC_TOUCH,
   STR_SEC_BUTTONS,
@@ -234,6 +241,7 @@ enum class StrId : uint16_t {
   STR_SEC_LIBRARY,
   STR_SEC_CONNECTIONS,
   STR_SEC_OTHER,
+  STR_SEC_CHAPTER_OPENINGS,
   STR_SLEEP_SCREEN,
   STR_NIGHT_MODE,
   STR_QUICK_RESUME_TIMEOUT,
@@ -252,15 +260,23 @@ enum class StrId : uint16_t {
   STR_IMAGES_DISPLAY,
   STR_IMAGES_PLACEHOLDER,
   STR_IMAGES_SUPPRESS,
+  STR_IMAGES_DISPLAY_BW,
   STR_EOB_HOME,
   STR_EOB_CONTINUE_WITH,
   STR_SHORT_PWR_BTN,
-  STR_DBL_CLICK_PWR_LIGHT,
   STR_ORIENTATION,
   STR_SIDE_BTN_LAYOUT,
   STR_TOUCH_READER_CONTROLS,
+  STR_VIBRATION,
+  STR_VIBRATION_TOUCH,
+  STR_VIBRATION_TOUCH_PAGE,
+  STR_HAPTIC_INTENSITY,
+  STR_HAPTIC_LOW,
+  STR_HAPTIC_MEDIUM,
+  STR_HAPTIC_HIGH,
   STR_SHOW_READER_MENU,
   STR_FRONT_BTN_FOLLOW_ORIENTATION,
+  STR_SIDE_BTN_FOLLOW_ORIENTATION,
   STR_LONG_PRESS_BEHAVIOR,
   STR_LONG_PRESS_BEHAVIOR_OFF,
   STR_LONG_PRESS_BEHAVIOR_SKIP,
@@ -288,23 +304,23 @@ enum class StrId : uint16_t {
   STR_TOUCH_DISABLED,
   STR_FONT_PREVIEW_TEXT,
   STR_FONT_FAMILY,
+  STR_PICCO_INSTALL_TTF,
   STR_FONT_SIZE,
   STR_TEXT_SETTINGS,
   STR_FONT,
   STR_SIZE,
   STR_LAYOUT,
   STR_ALIGNMENT,
-  STR_STYLE,
   STR_READER_MENU_STYLE,
   STR_MENU_STYLE_LIST,
   STR_MENU_STYLE_TOOLBAR,
-  STR_NOT_IN_PREVIEW,
   STR_LINE_SPACING,
   STR_SCREEN_MARGIN,
   STR_PARA_ALIGNMENT,
   STR_HYPHENATION,
   STR_TIME_TO_SLEEP,
   STR_SHOW_HIDDEN_FILES,
+  STR_SHOW_FILE_EXTENSIONS,
   STR_LIBRARY,
   STR_LIBRARY_EMPTY,
   STR_LIBRARY_NO_RESULTS,
@@ -317,6 +333,7 @@ enum class StrId : uint16_t {
   STR_LIBRARY_TAB_AUTHOR,
   STR_LIBRARY_SEARCH,
   STR_LIBRARY_HOLD_SORT,
+  STR_LIBRARY_GROUPS,
   STR_LIBRARY_HOLD_GROUPS,
   STR_LIBRARY_HOLD_OPTIONS,
   STR_LIBRARY_POSITION,
@@ -324,6 +341,10 @@ enum class StrId : uint16_t {
   STR_LIBRARY_USE_METADATA,
   STR_LIBRARY_REBUILD,
   STR_LIBRARY_REBUILDING,
+  STR_LIBRARY_REBUILD_DONE,
+  STR_LIBRARY_REBUILD_FAILED,
+  STR_LIBRARY_NO_OPENED,
+  STR_LIBRARY_RECENT_OPENED_ONLY,
   STR_REMOVE_READ_FROM_RECENTS,
   STR_MOVE_FINISHED_TO_READ,
   STR_REFRESH_FREQ,
@@ -336,8 +357,13 @@ enum class StrId : uint16_t {
   STR_USERNAME,
   STR_PASSWORD,
   STR_SYNC_SERVER_URL,
+  STR_SERVER_TYPE,
+  STR_KOSYNC_SERVER,
   STR_DOCUMENT_MATCHING,
   STR_SEND_METADATA,
+  STR_SYNC_CLIPPINGS,
+  STR_SYNCING_CLIPPINGS,
+  STR_CLIPPING_SYNC_FAILED,
   STR_SYNC_BEHAVIOR,
   STR_ASK_EVERY_TIME,
   STR_SMART_SYNC,
@@ -351,6 +377,7 @@ enum class StrId : uint16_t {
   STR_KOREADER_PASSWORD,
   STR_FILENAME,
   STR_BINARY,
+  STR_OTHER,
   STR_SET_CREDENTIALS_FIRST,
   STR_WIFI_CONN_FAILED,
   STR_AUTHENTICATING,
@@ -359,10 +386,7 @@ enum class StrId : uint16_t {
   STR_SYNC_READY,
   STR_AUTH_FAILED,
   STR_DONE,
-  STR_CLEAR_CACHE_WARNING_1,
   STR_CLEAR_CACHE_WARNING_2,
-  STR_CLEAR_CACHE_WARNING_3,
-  STR_CLEAR_CACHE_WARNING_4,
   STR_CLEARING_CACHE,
   STR_CACHE_CLEARED,
   STR_ITEMS_REMOVED,
@@ -403,18 +427,15 @@ enum class StrId : uint16_t {
   STR_KOSYNC,
   STR_BOOKMARK_OPTION,
   STR_DICTIONARY,
+  STR_SAVE_VOCABULARY_LOOKUPS,
   STR_READER_MENU,
   STR_DISABLED,
-  STR_NOTO_SERIF,
   STR_NOTO_SANS,
   STR_SYSTEM_FONT,
   STR_UBUNTU,
   STR_EB_GARAMOND,
   STR_SFU_GOUDY,
-  STR_TIGHT,
   STR_NORMAL,
-  STR_WIDE,
-  STR_EXTRA_WIDE,
   STR_JUSTIFY,
   STR_ALIGN_LEFT,
   STR_CENTER,
@@ -442,11 +463,52 @@ enum class StrId : uint16_t {
   STR_ERROR_MSG,
   STR_UNNAMED,
   STR_HOLD_OPEN_TO_DELETE,
+  STR_HOLD_SELECT_TO_DELETE,
   STR_HOLD_OPEN_FOR_ACTIONS,
   STR_NO_SERVER_URL,
   STR_FETCH_FEED_FAILED,
+  STR_FEED_UNAUTHORIZED,
+  STR_FEED_REDIRECTED,
+  STR_FEED_SERVER_ERROR,
+  STR_FEED_UNREACHABLE,
   STR_PARSE_FEED_FAILED,
+  STR_OPDS_AUTH_FAILED,
+  STR_OPDS_SIGNING_IN,
+  STR_NEXT_PAGE,
+  STR_OPDS_SEE_ALL,
+  STR_OPDS_MY_ACCOUNT,
+  STR_OPDS_SHELF,
+  STR_OPDS_WISHLIST,
+  STR_OPDS_HISTORY,
+  STR_OPDS_BUY,
+  STR_OPDS_NOT_A_BOOK,
+  STR_OPDS_BORROW,
+  STR_OPDS_AVAILABLE,
+  STR_OPDS_UNAVAILABLE,
+  STR_OPDS_READY,
+  STR_OPDS_RESERVED,
+  STR_OPDS_COPIES,
+  STR_OPDS_HOLDS,
+  STR_OPDS_HOLD_POSITION,
+  STR_OPDS_ABOUT_BOOK,
+  STR_DETAILS,
+  STR_OPDS_PLACE_HOLD,
+  STR_LCP_PASSPHRASE,
+  STR_LCP_WRONG_PASSPHRASE,
+  STR_LCP_UNSUPPORTED,
+  STR_LCP_OFFICIAL_BUILD,
   STR_PLUGINS,
+  STR_ENABLED,
+  STR_PLUGIN_HUB,
+  STR_PLUGIN_HUB_DESCRIPTION,
+  STR_INSTALL,
+  STR_AUTHOR,
+  STR_REPOSITORY,
+  STR_VERSION,
+  STR_INSTALL_PLUGIN_HUB,
+  STR_PLUGIN_HUB_INSTALL_DESCRIPTION,
+  STR_PLUGIN_HUB_INSTALLED,
+  STR_PLUGIN_HUB_INSTALLED_HINT,
   STR_NO_PLUGINS_INSTALLED,
   STR_PLUGIN_NOT_SIGNED_IN,
   STR_PLUGIN_MANIFEST_INVALID,
@@ -456,6 +518,9 @@ enum class StrId : uint16_t {
   STR_PLUGIN_AUTH_FAILED,
   STR_PLUGIN_WEB_ONLY,
   STR_PLUGIN_RECEIVES_EVENTS,
+  STR_PLUGIN_UNINSTALL,
+  STR_PLUGIN_UNINSTALL_TITLE,
+  STR_PLUGIN_UNINSTALL_CONFIRM,
   STR_EVENT_BOOK_OPEN,
   STR_EVENT_BOOK_CLOSE,
   STR_EVENT_READING_SESSION,
@@ -464,13 +529,13 @@ enum class StrId : uint16_t {
   STR_LOAN_EXPIRED,
   STR_LOAN_TIME_UNVERIFIED,
   STR_DRM_PROTECTED_FILE,
-  STR_NEXT_PAGE,
   STR_PREV_PAGE,
   STR_NETWORK_PREFIX,
   STR_IP_ADDRESS_PREFIX,
   STR_ERROR_GENERAL_FAILURE,
   STR_ERROR_NETWORK_NOT_FOUND,
   STR_ERROR_CONNECTION_TIMEOUT,
+  STR_SD_CARD,
   STR_BACK,
   STR_EXIT,
   STR_HOME,
@@ -498,6 +563,9 @@ enum class StrId : uint16_t {
   STR_BRIGHTNESS,
   STR_WARMTH,
   STR_RESTORE_LIGHT_ON_WAKE,
+  STR_SLIDE_SWITCH,
+  STR_CHARGING,
+  STR_CHARGED,
   STR_NOT_SET,
   STR_DIR_LEFT,
   STR_DIR_RIGHT,
@@ -524,6 +592,9 @@ enum class StrId : uint16_t {
   STR_PREVIEW,
   STR_TITLE,
   STR_BATTERY,
+  STR_PICCO_BATTERY_POWER_SOURCE,
+  STR_PICCO_BATTERY_USB,
+  STR_PICCO_BATTERY_DISCHARGING,
   STR_XTC_STATUS_BAR,
   STR_BOTTOM,
   STR_TOP,
@@ -544,12 +615,8 @@ enum class StrId : uint16_t {
   STR_CLOCK_SYNC_NO_WIFI,
   STR_CLOCK_SYNC_NO_WIFI_HINT,
   STR_CLOCK_SYNCED,
-  STR_UI_THEME,
-  STR_THEME_CLASSIC,
-  STR_THEME_LYRA,
-  STR_THEME_ROUNDEDRAFF,
-  STR_THEME_LYRA_EXTENDED,
-  STR_THEME_AURORA,
+  STR_LIBRARY_STYLE,
+  STR_LIBRARY_STYLE_CAROUSEL,
   STR_HOME_CONTINUE,
   STR_HOME_EMPTY_HINT,
   STR_SHOW_BUTTON_HINTS,
@@ -567,8 +634,10 @@ enum class StrId : uint16_t {
   STR_COVER_CUSTOM,
   STR_QUICK_RESUME,
   STR_TRANSPARENT,
+  STR_COVER_TRANSPARENT,
   STR_REMOVE_FROM_RECENTS,
   STR_CALIBRE_DESC,
+  STR_OPDS_DESC,
   STR_FORGET_AND_REMOVE,
   STR_FORGET_BUTTON,
   STR_CALIBRE_STARTING,
@@ -590,6 +659,16 @@ enum class StrId : uint16_t {
   STR_GO_HOME_BUTTON,
   STR_SYNC_PROGRESS,
   STR_DELETE_CACHE,
+  STR_SAVE_CLIPPING,
+  STR_VIEW_CLIPPINGS,
+  STR_CLIPPINGS,
+  STR_NO_CLIPPINGS,
+  STR_CLIPPING_SAVED,
+  STR_CLIPPING_REMOVED,
+  STR_CLIPPING_DELETE_FAILED,
+  STR_CLIPPING_FAILED,
+  STR_CLIPPING_LIMIT_REACHED,
+  STR_DELETE_CLIPPING_CONFIRM,
   STR_DELETE,
   STR_RENAME,
   STR_CONFIRM_DELETE_BOOKMARK,
@@ -605,6 +684,7 @@ enum class StrId : uint16_t {
   STR_UPLOAD_PROGRESS,
   STR_NO_CREDENTIALS_MSG,
   STR_KOREADER_SETUP_HINT,
+  STR_PROGRESS_FOUND,
   STR_REMOTE_LABEL,
   STR_LOCAL_LABEL,
   STR_PAGE_OVERALL_FORMAT,
@@ -626,6 +706,11 @@ enum class StrId : uint16_t {
   STR_DROP_CAPS,
   STR_SMALL_CAPS,
   STR_DROP_CAP_FONT,
+  STR_DROP_CAP_SIZE,
+  STR_DROP_CAP_FONT_SIZE,
+  STR_DROP_CAP_TWO_LINES,
+  STR_DROP_CAP_THREE_LINES,
+  STR_DROP_CAP_FOUR_LINES,
   STR_DROP_CAP_FONT_DEFAULT,
   STR_OPDS_SERVER_URL,
   STR_PWR_BTN_FOOTNOTE_BACK,
@@ -642,6 +727,12 @@ enum class StrId : uint16_t {
   STR_NO_SERVERS,
   STR_DELETE_SERVER,
   STR_OPDS_SERVERS,
+  STR_CUSTOM_HEADER_1,
+  STR_CUSTOM_HEADER_2,
+  STR_KOREADER_CUSTOM_HEADER_1_NAME,
+  STR_KOREADER_CUSTOM_HEADER_1_VALUE,
+  STR_KOREADER_CUSTOM_HEADER_2_NAME,
+  STR_KOREADER_CUSTOM_HEADER_2_VALUE,
   STR_OPDS_DOWNLOAD_FOLDER,
   STR_OPDS_FILENAME_FORMAT,
   STR_FMT_AUTHOR_TITLE,
@@ -650,21 +741,8 @@ enum class StrId : uint16_t {
   STR_OPDS_SD_ROOT,
   STR_AUTO_TURN_ENABLED,
   STR_AUTO_TURN_PAGES_PER_MIN,
-  STR_MANAGE_FONTS,
-  STR_ALL_FONTS,
-  STR_LOADING_FONT_LIST,
   STR_NO_FONTS_AVAILABLE,
-  STR_FONT_INSTALLED,
-  STR_FONT_INSTALL_FAILED,
-  STR_INVALID_FONT_MANIFEST,
-  STR_FONT_LIST_FETCH_FAILED,
-  STR_FONT_LIST_READ_FAILED,
-  STR_FONT_MANIFEST_UNSUPPORTED,
-  STR_FONT_DIR_CREATE_FAILED,
-  STR_FONT_DELETE_FAILED,
   STR_INSTALLED,
-  STR_DOWNLOAD_ALL,
-  STR_UPDATE_ALL,
   STR_UPDATE_AVAILABLE,
   STR_CRASH_TITLE,
   STR_CRASH_DESCRIPTION,
@@ -721,12 +799,12 @@ enum class StrId : uint16_t {
   STR_BATT_SLEEP_STALL,
   STR_BATT_PARK_FAILED,
   STR_HOME_SHORTCUT,
+  STR_HOME_BUTTON,
   STR_CONFIGURE,
   STR_HOME_BUTTON_TAP,
   STR_HOME_BUTTON_DOUBLE_TAP,
   STR_HOME_BUTTON_LONG_PRESS,
   STR_TOGGLE_FRONTLIGHT,
-  STR_THEME_COVER_GRID,
   STR_WORD_SPACING,
   STR_CHARACTER_SPACING,
   STR_SPACING_MINUS_2,
@@ -741,6 +819,54 @@ enum class StrId : uint16_t {
   STR_SPACING_150_PERCENT,
   STR_SPACING_175_PERCENT,
   STR_SPACING_200_PERCENT,
+  STR_SPACING_0_PERCENT,
+  STR_SPACING_PLUS_10_PERCENT,
+  STR_SPACING_PLUS_20_PERCENT_DEFAULT,
+  STR_SPACING_PLUS_30_PERCENT,
+  STR_SPACING_PLUS_45_PERCENT,
+  STR_SPACING_PLUS_60_PERCENT,
+  STR_SPACING_PLUS_75_PERCENT,
+  STR_CLIP,
+  STR_CLIPPING_TOO_LONG,
+  STR_CLIPPING_EXPORT_FAILED,
+  STR_GO_TO_PASSAGE,
+  STR_BT_PAGE_TURNER,
+  STR_BT_SCAN,
+  STR_BT_STOP_SCAN,
+  STR_BT_PAIRED_REMOTES,
+  STR_BT_NO_REMOTES,
+  STR_BT_START_FAILED,
+  STR_BT_NO_KEY,
+  STR_BT_KEYS_NOT_SAVED,
+  STR_BT_CONNECTING,
+  STR_BT_FAILED,
+  STR_BT_BUILD_REFUSED,
+  STR_BT_MAP_BUTTONS,
+  STR_BT_CONNECT_REMOTE,
+  STR_BT_PRESS_REMOTE,
+  STR_BT_MAPPING_SAVED,
+  STR_BT_NEXT_CHAPTER,
+  STR_BT_PREV_CHAPTER,
+  STR_BT_NO_DEVICES,
+  STR_BT_CONNECTED_TO,
+  STR_BT_LOW_MEMORY,
+  STR_BT_HOLD,
+  STR_BT_MAPPING_CLEARED,
+  STR_DELETE_ITEM_CONFIRM,
+  STR_SET_SLEEP_COVER_CONFIRM,
+  STR_POWER_BUTTON,
+  STR_PICCO_POWER_PRESS,
+  STR_PICCO_POWER_HOLD,
+  STR_FRONT_BUTTONS,
+  STR_SIDE_BUTTONS,
+  STR_TOUCH_ZONES,
+  STR_TOUCH_ZONES_HINT,
+  STR_TOUCH_ZONES_KEEP_MENU,
+  STR_TOUCH_ZONES_RESET,
+  STR_TOUCH_ZONES_SAVE_FAILED,
+  STR_TAPS_AND_GESTURES,
+  STR_PAGE_TURN_LONG_PRESS,
+  STR_POWER_DOUBLE_CLICK,
   // Sentinel - must be last
   _COUNT
 };
@@ -758,6 +884,8 @@ inline LangStrings getLanguageStrings(Language lang) {
       return {i18n_strings::STRINGS_EN_DATA, i18n_strings::OFFSETS_EN};
     case Language::AR:
       return {i18n_strings::STRINGS_AR_DATA, i18n_strings::OFFSETS_AR};
+    case Language::AZ:
+      return {i18n_strings::STRINGS_AZ_DATA, i18n_strings::OFFSETS_AZ};
     case Language::BE:
       return {i18n_strings::STRINGS_BE_DATA, i18n_strings::OFFSETS_BE};
     case Language::BG:
@@ -833,39 +961,40 @@ constexpr uint8_t getLanguageCount() { return static_cast<uint8_t>(Language::_CO
 // Sorted language indices by _bcp47 (auto-generated by gen_i18n.py)
 //    0: EN   en       English
 //    1: AR   ar       العربية
-//    2: BE   be       Беларуская
-//    3: BG   bg       Български
-//    4: BS   bs       Bosanski
-//    5: CA   ca       Català
-//    6: CAV  ca-valencia Valencià
-//    7: CS   cs       Čeština
-//    8: DA   da       Dansk
-//    9: DE   de       Deutsch
-//   10: ES   es       Español
-//   11: FA   fa       فارسی
-//   12: FI   fi       Suomi
-//   13: FR   fr       Français
-//   14: HE   he       עברית
-//   15: HU   hu       Magyar
-//   16: ID   id       Bahasa Indonesia
-//   17: IT   it       Italiano
-//   18: KK   kk       Қазақша
-//   19: LT   lt       Lietuvių
-//   20: NB   nb       Norsk bokmål
-//   21: NL   nl       Nederlands
-//   22: OOK  ook      Orangutan
-//   23: PL   pl       Polski
-//   24: PT   pt-BR    Português (Brasil)
-//   25: P2   pt-PT    Português (Portugal)
-//   26: RO   ro       Română
-//   27: RU   ru       Русский
-//   28: SK   sk       Slovenčina
-//   29: SI   sl       Slovenščina
-//   30: SV   sv       Svenska
-//   31: TR   tr       Türkçe
-//   32: UK   uk       Українська
-//   33: VI   vi       Tiếng Việt
-constexpr uint8_t SORTED_LANGUAGE_INDICES[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33};
+//    2: AZ   az       Azərbaycanca
+//    3: BE   be       Беларуская
+//    4: BG   bg       Български
+//    5: BS   bs       Bosanski
+//    6: CA   ca       Català
+//    7: CAV  ca-valencia Valencià
+//    8: CS   cs       Čeština
+//    9: DA   da       Dansk
+//   10: DE   de       Deutsch
+//   11: ES   es       Español
+//   12: FA   fa       فارسی
+//   13: FI   fi       Suomi
+//   14: FR   fr       Français
+//   15: HE   he       עברית
+//   16: HU   hu       Magyar
+//   17: ID   id       Bahasa Indonesia
+//   18: IT   it       Italiano
+//   19: KK   kk       Қазақша
+//   20: LT   lt       Lietuvių
+//   21: NB   nb       Norsk bokmål
+//   22: NL   nl       Nederlands
+//   23: OOK  ook      Orangutan
+//   24: PL   pl       Polski
+//   25: PT   pt-BR    Português (Brasil)
+//   26: P2   pt-PT    Português (Portugal)
+//   27: RO   ro       Română
+//   28: RU   ru       Русский
+//   29: SK   sk       Slovenčina
+//   30: SI   sl       Slovenščina
+//   31: SV   sv       Svenska
+//   32: TR   tr       Türkçe
+//   33: UK   uk       Українська
+//   34: VI   vi       Tiếng Việt
+constexpr uint8_t SORTED_LANGUAGE_INDICES[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34};
 
 static_assert(sizeof(SORTED_LANGUAGE_INDICES) / sizeof(SORTED_LANGUAGE_INDICES[0]) == getLanguageCount(),
               "SORTED_LANGUAGE_INDICES size mismatch");

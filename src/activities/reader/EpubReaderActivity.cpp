@@ -1,5 +1,7 @@
 #include "EpubReaderActivity.h"
 
+#include <LibraryBuilder.h>
+
 #include <BlePageTurner.h>
 #include <Epub/Page.h>
 #include <Epub/blocks/TextBlock.h>
@@ -23,8 +25,8 @@
 #include <freertos/task.h>
 
 #include <algorithm>
-#include <cstring>
 #include <array>
+#include <cstring>
 #include <functional>
 #include <iterator>
 #include <limits>
@@ -54,12 +56,12 @@
 #include "ReaderToolbarUi.h"
 #include "ReaderUtils.h"
 #include "RecentBooksStore.h"
-#include "SdCardFont.h"
 #include "SdCardFontSystem.h"
 #include "SilentRestart.h"
 #include "activities/network/WifiSelectionActivity.h"
-#include "activities/settings/FontSelectionActivity.h"
+#include "activities/settings/FontPickerActivity.h"
 #include "activities/settings/TextSettingsActivity.h"
+#include "activities/util/FrontlightPanelActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
 #include "clippings/ClippingText.h"
 #include "clippings/ClippingsManager.h"
@@ -273,6 +275,9 @@ EpubReaderActivity::~EpubReaderActivity() {
 }
 
 bool EpubReaderActivity::loadBook() {
+#if FREEINK_DEVICE_PICCO
+  if (!sdFontSystem.hasReaderTtf()) return false;
+#endif
   auto loadedEpub = makeUniqueNoThrow<Epub>(bookPath, "/.crosspoint");
   if (!loadedEpub) {
     LOG_ERR("ERS", "Failed to allocate EPUB object");
@@ -387,22 +392,23 @@ void EpubReaderActivity::openReaderMenu() {
   const ChapterPosition position = chapterPosition();
   const int bookProgressPercent = bookPercentFor(position);
 
-  startActivityForResult(std::make_unique<EpubReaderMenuActivity>(
-                             renderer, mappedInput, epub->getTitle(), position.displayPage(), position.totalPages,
-                             bookProgressPercent, SETTINGS.orientation, !currentPageFootnotes.empty(),
-                             !cachedBookmarks.empty(), CLIPPINGS.hasClippings(), selectedMenuAction),
-                         [this](const ActivityResult& result) {
-                           const auto& menu = std::get<MenuResult>(result.data);
+  startActivityForResult(
+      std::make_unique<EpubReaderMenuActivity>(
+          renderer, mappedInput, epub->getTitle(), position.displayPage(), position.totalPages, bookProgressPercent,
+          SETTINGS.orientation, !currentPageFootnotes.empty(), !cachedBookmarks.empty(), CLIPPINGS.hasClippings(),
+          BoardConfig::isPicco() && footnoteDepth > 0, selectedMenuAction),
+      [this](const ActivityResult& result) {
+        const auto& menu = std::get<MenuResult>(result.data);
 
-                           if (SETTINGS.orientation != menu.orientation) {
-                             applyOrientation(menu.orientation);
-                           }
+        if (SETTINGS.orientation != menu.orientation) {
+          applyOrientation(menu.orientation);
+        }
 
-                           toggleAutoPageTurn(menu.pageTurnOption);
-                           if (!result.isCancelled) {
-                             onReaderMenuConfirm(static_cast<EpubReaderMenuActivity::MenuAction>(menu.action));
-                           }
-                         });
+        toggleAutoPageTurn(menu.pageTurnOption);
+        if (!result.isCancelled) {
+          onReaderMenuConfirm(static_cast<EpubReaderMenuActivity::MenuAction>(menu.action));
+        }
+      });
 }
 
 // Runs on the render task, under its lock, right before every chapter build. The page turner's
@@ -505,9 +511,9 @@ void EpubReaderActivity::idlePrewarmTick() {
   const int maxLookahead = fcm->getIdleLookaheadPages(SETTINGS.getReaderFontId());
   if (idlePrewarmOffset >= maxLookahead) return;
 
-  // Single-page SD (.cpfont) reader fonts use a 400ms post-render debounce to protect
-  // the SD card and avoid bus contention during rapid page turns (especially backward).
-  // Multi-page TTF vector fonts on PSRAM prewarm immediately (0ms).
+  // Single-page (built-in) reader fonts use a 400ms post-render debounce to avoid
+  // bus contention during rapid page turns (especially backward). Multi-page TTF
+  // vector fonts on PSRAM prewarm immediately (0ms).
   const unsigned long debounceMs = (maxLookahead > 1) ? 0UL : 400UL;
   if (debounceMs > 0 && millis() - lastRenderCompleteMs <= debounceMs) {
     return;
@@ -842,6 +848,21 @@ void EpubReaderActivity::loop() {
       RECENT_BOOKS.addBook(epub->getPath(), epub->getTitle(), epub->getAuthor(), epub->getThumbBmpPath());
       recentsEntryRemoved = false;
     }
+    // A finished book also leaves the library shelf. The file stays on the
+    // card and still opens from the file browser.
+    if (atEndOfBook && !hiddenFromLibrary) {
+      library::hideFromLibrary(epub->getPath());
+      hiddenFromLibrary = true;
+      shelfStateChecked = true;
+    }
+  }
+  // Back inside the book (reopened, or paged back from the end): it belongs on
+  // the shelf again. Checked once per visit away from the end, so the list file
+  // is not read on every page turn.
+  if (!atEndOfBook && (hiddenFromLibrary || !shelfStateChecked)) {
+    library::unhideFromLibrary(epub->getPath());
+    hiddenFromLibrary = false;
+    shelfStateChecked = true;
   }
 
   if (atEndOfBook) {
@@ -860,11 +881,6 @@ void EpubReaderActivity::loop() {
 
   if (showDictionaryMessage && (millis() - dictionaryMessageTime) >= ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS) {
     showDictionaryMessage = false;
-    requestUpdate();
-  }
-
-  if (showFontDamagedMessage && (millis() - fontDamagedMessageTime) >= ReaderUtils::BOOKMARK_MESSAGE_DURATION_MS) {
-    showFontDamagedMessage = false;
     requestUpdate();
   }
 
@@ -908,6 +924,31 @@ void EpubReaderActivity::loop() {
       break;
     default:
       break;
+  }
+
+  const auto followTappedLink = [this, atEndOfBook] {
+    if (atEndOfBook || currentPageLinks.empty() || !SETTINGS.touchReaderControls || !mappedInput.hasTouch()) {
+      return false;
+    }
+    int x = 0;
+    int y = 0;
+    if (!mappedInput.wasScreenTapped(x, y)) return false;
+    const auto* link =
+        EpubReaderUtils::linkAtPoint(currentPageLinks, x, y, currentPageLinkMarginLeft, currentPageLinkMarginTop);
+    if (!link) return false;
+    navigateToHref(link->href, true);
+    haptic_feedback::touchAction();
+    return true;
+  };
+
+  // On Picco a link consumes the tap before the grid can interrupt auto page turn.
+  if (BoardConfig::isPicco() && automaticPageTurnActive && followTappedLink()) return;
+
+  const auto touchZoneAction = ReaderUtils::piccoReaderTap(renderer, mappedInput);
+  using TouchAction = reader_touch_zones::Action;
+  if (touchZoneAction == TouchAction::Home || touchZoneAction == TouchAction::ControlCenter ||
+      touchZoneAction == TouchAction::Refresh) {
+    automaticPageTurnActive = false;
   }
 
   if (automaticPageTurnActive) {
@@ -1022,21 +1063,12 @@ void EpubReaderActivity::loop() {
     }
   }
 
-  // Link taps take priority over the reader-menu and page-turn zones.
-  if (!atEndOfBook && !currentPageLinks.empty() && SETTINGS.touchReaderControls && mappedInput.hasTouch()) {
-    int touchX = 0;
-    int touchY = 0;
-    if (mappedInput.wasScreenTapped(touchX, touchY)) {
-      const auto* link = EpubReaderUtils::linkAtPoint(currentPageLinks, touchX, touchY, currentPageLinkMarginLeft,
-                                                      currentPageLinkMarginTop);
-      if (link) {
-        navigateToHref(link->href, true);
-        haptic_feedback::touchAction();
-        return;
-      }
-    }
-  }
+  if (followTappedLink()) return;
 
+  if (handleTouchZoneShortcut(touchZoneAction)) {
+    pendingManualTurn = 0;
+    return;
+  }
   const bool touchMenu = ReaderUtils::isTouchMenuGesture(renderer, mappedInput);
   if (confirmReleased || touchMenu) {
     if (touchMenu) haptic_feedback::touchAction();
@@ -1072,7 +1104,7 @@ void EpubReaderActivity::loop() {
   if ((!endOfBookMenuOpen && mappedInput.homeButtonAction() == HomeButtonAction::Footnotes) ||
       (SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::FOOTNOTES && mappedInput.wasPowerSingleClick() &&
        !mappedInput.wasReleased(MappedInputManager::Button::Down))) {
-    if (footnoteDepth > 0) {
+    if (footnoteDepth > 0 && (!BoardConfig::isPicco() || SETTINGS.pwrBtnFootnoteBack)) {
       restoreSavedPosition();
     } else {
       openFootnoteSelect(false);
@@ -1265,6 +1297,9 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
   };
 
   switch (action) {
+    case EpubReaderMenuActivity::MenuAction::RETURN_FROM_FOOTNOTE:
+      restoreSavedPosition();
+      break;
     case EpubReaderMenuActivity::MenuAction::SELECT_CHAPTER: {
       int tocIndex;
       // Release the section while the chapter list is up (mirrors the
@@ -1307,8 +1342,7 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       break;
     }
     case EpubReaderMenuActivity::MenuAction::TEXT_SETTINGS: {
-      startActivityForResult(std::make_unique<TextSettingsActivity>(renderer, mappedInput, &sdFontSystem.registry(),
-                                                                    TextSettingsActivity::Tab::Family),
+      startActivityForResult(std::make_unique<TextSettingsActivity>(renderer, mappedInput, &sdFontSystem.registry()),
                              [this](const ActivityResult&) {
                                {
                                  RenderLock lock;
@@ -1331,6 +1365,9 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       break;
     case EpubReaderMenuActivity::MenuAction::FRONTLIGHT:
       // Handled in-place by EpubReaderMenuActivity using the live frontlight HAL.
+      break;
+    case EpubReaderMenuActivity::MenuAction::CONTROL_CENTER:
+      activityManager.pushActivity(std::make_unique<FrontlightPanelActivity>(renderer, mappedInput));
       break;
     case EpubReaderMenuActivity::MenuAction::GO_TO_PERCENT: {
       const int initialPercent = bookPercentFor(chapterPosition());
@@ -1669,6 +1706,14 @@ bool EpubReaderActivity::skipPages(int amount) {
 // instead of silently falling back to the previous screen. Exact error
 // strings are set by openProtectedBook (ContentProtection.cpp).
 bool EpubReaderActivity::handleLoadFailure() {
+#if FREEINK_DEVICE_PICCO
+  if (!sdFontSystem.hasReaderTtf()) {
+    const char* options[] = {tr(STR_OK_BUTTON)};
+    loadFailurePopup.showMessage("", tr(STR_PICCO_INSTALL_TTF), options, 1, 0, [this](int) { finish(); });
+    requestUpdate();
+    return true;
+  }
+#endif
   if (loadProtectionError.empty()) return false;
   const std::string& perr = loadProtectionError;
   StrId msg = StrId::STR_DRM_PROTECTED_FILE;
@@ -2054,9 +2099,8 @@ void EpubReaderActivity::renderBook() {
           // Section (re)builds are the heap-hungriest path (per-word
           // allocations for the whole section). Under TTF heap pressure, shed
           // every rebuildable font cache first — dropped glyphs re-fault on
-          // demand after the build. Skipped for cpfont/builtin reading: the
-          // release drops the persistent advance table and mini tables, which
-          // would force SD metric re-reads on every fresh chapter for no gain.
+          // demand after the build. Skipped for built-in reading, which has
+          // nothing worth shedding there.
           if (!renderer.getTtfFonts().empty()) {
             if (auto* fcm = renderer.getFontCacheManager()) {
               fcm->releaseSdFontCaches();
@@ -2276,14 +2320,6 @@ void EpubReaderActivity::renderBook() {
     GUI.drawPopup(renderer, tr(STR_DICT_NO_DICT_SET));
   }
 
-  // Glyphs of a damaged .cpfont draw as blanks; say why, once per loaded font.
-  if (SdCardFont::takeCorruptGlyphNotice()) {
-    showFontDamagedMessage = true;
-    fontDamagedMessageTime = millis();
-  }
-  if (showFontDamagedMessage) {
-    GUI.drawPopup(renderer, tr(STR_FONT_DAMAGED));
-  }
 
   if (showClippingMessage) {
     GUI.drawPopup(renderer, I18N.get(clippingMessage));
@@ -3251,6 +3287,9 @@ void EpubReaderActivity::handleOverlayInput() {
   // --- Toolbar ---
   if (overlay == Overlay::Toolbar) {
     switch (routed.event) {
+      case ReaderToolbarUi::Event::Home:
+        onGoHome();
+        return;
       case ReaderToolbarUi::Event::Dismiss:
         closeOverlayToPage();
         return;
@@ -3272,12 +3311,15 @@ void EpubReaderActivity::handleOverlayInput() {
       default:
         break;
     }
-    if (routed.routed) return;  // a touch frame the chrome consumed (or dead space)
-
-    if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
-      closeOverlayToPage();
+    // Picco edge swipes arrive on the same raw release frame routed above.
+    if ((!routed.routed || BoardConfig::isPicco()) && mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+      if (BoardConfig::isPicco())
+        onGoHome();
+      else
+        closeOverlayToPage();
       return;
     }
+    if (routed.routed) return;  // a touch frame the chrome consumed (or dead space)
     if (mappedInput.wasReleased(MappedInputManager::Button::Left)) {
       focusedTool = (focusedTool + 2) % 3;
       panelCursorShown = true;
@@ -3324,7 +3366,8 @@ void EpubReaderActivity::handleOverlayInput() {
           settleOverlayRefresh();
         }
         // Aurora's own font picker (built-in + SD fonts), the same screen Settings uses.
-        startActivityForResult(std::make_unique<FontSelectionActivity>(renderer, mappedInput, &sdFontSystem.registry()),
+        startActivityForResult(std::make_unique<FontPickerActivity>(renderer, mappedInput, &sdFontSystem.registry(),
+                                                                  FontPickerActivity::Mode::Reading),
                                [this](const ActivityResult&) {
                                  applyReaderTextSettings();
                                  overlay = Overlay::Text;  // back to the Text panel
@@ -3412,11 +3455,14 @@ void EpubReaderActivity::handleOverlayInput() {
       }
       return;
     }
+    case ReaderToolbarUi::Event::Page:
+      pageList(routed.value);
+      return;
     case ReaderToolbarUi::Event::Row:
       // A tap on the right-edge strip pages the sheet instead (upper half =
       // previous page, lower half = next): swipes are unreliable on etched
       // glass, and a long contents list needs a fast way through.
-      if (routed.x >= renderer.getScreenWidth() - 44) {
+      if (!BoardConfig::isPicco() && routed.x >= renderer.getScreenWidth() - 44) {
         pageList(routed.y >= renderer.getScreenHeight() - (renderer.getScreenHeight() * 62) / 200 ? 1 : -1);
         return;
       }
@@ -3436,12 +3482,12 @@ void EpubReaderActivity::handleOverlayInput() {
     pageList(swipe == MappedInputManager::SwipeDir::Up ? 1 : -1);
     return;
   }
-  if (routed.routed) return;  // consumed by the chrome (title band, dead space)
-
-  if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+  // Picco edge swipes arrive on the same raw release frame routed above.
+  if ((!routed.routed || BoardConfig::isPicco()) && mappedInput.wasReleased(MappedInputManager::Button::Back)) {
     dismissPanel();
     return;
   }
+  if (routed.routed) return;  // consumed by the chrome (title band, dead space)
 
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
     activateRow();
@@ -3519,7 +3565,7 @@ void EpubReaderActivity::applyReaderTextSettings() {
 void EpubReaderActivity::buildMoreActions() {
   using MA = EpubReaderMenuActivity::MenuAction;
   EpubReaderMenuActivity::buildMenuItems(moreItems, !currentPageFootnotes.empty(), !cachedBookmarks.empty(),
-                                         CLIPPINGS.hasClippings());
+                                         CLIPPINGS.hasClippings(), BoardConfig::isPicco() && footnoteDepth > 0);
   moreItems.erase(std::remove_if(moreItems.begin(), moreItems.end(),
                                  [](const auto& item) {
                                    return item.action == MA::SELECT_CHAPTER || item.action == MA::TEXT_SETTINGS;

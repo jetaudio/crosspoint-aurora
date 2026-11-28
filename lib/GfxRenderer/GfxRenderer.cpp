@@ -7,7 +7,6 @@
 #include <HalGPIO.h>
 #include <Logging.h>
 #include <MemoryManager.h>
-#include <SdCardFont.h>
 #include <TtfEpdFont.h>
 #include <Utf8.h>
 
@@ -31,66 +30,16 @@ constexpr int trackingBetween(const uint32_t leftCp, const uint32_t rightCp, con
   const auto isSpace = [](const uint32_t cp) { return cp == ' ' || cp == 0xA0 || cp == 0x3000; };
   return leftCp == 0 || isSpace(leftCp) || isSpace(rightCp) ? 0 : tracking;
 }
-
-/**
- * Resolves the requested style to the best available style in the given SD card font.
- * Falls back gracefully when the font lacks the requested variant.
- */
-uint8_t resolveSdCardStyle(const SdCardFont& font, const EpdFontFamily::Style style) {
-  return font.resolveStyle(static_cast<uint8_t>(style));
-}
-
-uint16_t getSdCardSpaceAdvance(SdCardFont& font, const EpdFontFamily::Style style) {
-  const uint8_t resolvedStyle = resolveSdCardStyle(font, style);
-  const uint16_t advance = font.getAdvance(' ', resolvedStyle);
-  if (advance != 0) return advance;
-
-  // Zero means uncached (full table, style not prewarmed, or failed
-  // preparation): read the glyph, as the per-codepoint slow path does.
-  const EpdFont* epdFont = font.getEpdFont(resolvedStyle);
-  const EpdGlyph* glyph = epdFont ? epdFont->getGlyph(' ') : nullptr;
-  return glyph ? glyph->advanceX : 0;
-}
 }  // namespace
 
 namespace {
 const char* resolveVisualText(const char* text, std::string& visualBuffer, BidiUtils::BidiBaseDir baseDir);
 
-// Appends the shaped visual form of every RTL token in `text` to `shapedOut`.
-// getTextAdvanceX() measures the bidi-reordered, Arabic-shaped codepoint stream,
-// so the SD advance table must be warmed with the presentation forms as well as
-// the logical codepoints — otherwise every RTL word measurement misses the fast
-// path and falls through to onGlyphMiss(), which opens the .cpfont and reads
-// glyph metadata + bitmap into the 8-slot overflow ring, once per glyph.
-// Tokens without RTL lead bytes (0xD6-0xDB) are skipped with a byte scan, so
-// pure-LTR text pays almost nothing.
-void appendShapedRtlTokens(const char* text, std::string& shapedOut) {
-  const auto isBreak = [](const char c) { return c == ' ' || c == '\n' || c == '\r' || c == '\t'; };
-  std::string token;
-  std::string visual;
-  const char* p = text;
-  while (*p) {
-    while (*p && isBreak(*p)) ++p;
-    const char* start = p;
-    bool hasRtlBytes = false;
-    while (*p && !isBreak(*p)) {
-      const auto b = static_cast<unsigned char>(*p);
-      hasRtlBytes = hasRtlBytes || (b >= 0xD6 && b <= 0xDB);
-      ++p;
-    }
-    if (!hasRtlBytes) continue;
-    token.assign(start, p - start);
-    if (BidiUtils::applyBidiVisual(token.c_str(), visual, static_cast<int>(BidiUtils::BidiBaseDir::AUTO))) {
-      shapedOut += visual;
-    }
-  }
-}
 }  // namespace
 
 const uint8_t* GfxRenderer::getGlyphBitmap(const EpdFontData* fontData, const EpdGlyph* glyph) const {
   // Vector (TTF) fonts: the glyph bitmap lives in the font's own cache, keyed by
-  // the EpdGlyph the miss handler returned. Checked first so it never reaches the
-  // SdCardFont overflow cast below. nullptr = zero-width glyph (e.g. space).
+  // the EpdGlyph the miss handler returned. nullptr = zero-width glyph (e.g. space).
   if (fontData->vectorBitmapHandler != nullptr) {
     return fontData->vectorBitmapHandler(fontData->glyphMissCtx, glyph);
   }
@@ -106,65 +55,7 @@ const uint8_t* GfxRenderer::getGlyphBitmap(const EpdFontData* fontData, const Ep
     // must consume it (draw the glyph) before requesting another bitmap.
     return fd->getBitmap(fontData, glyph, glyphIndex);
   }
-  // For SD card fonts, check if the glyph was loaded on demand into the overflow
-  // buffer.  getOverflowBitmap() returns:
-  //   - bitmap pointer for overflow glyphs with bitmap data
-  //   - nullptr for overflow glyphs without bitmap data (e.g. space: width=0, height=0)
-  //   - nullptr for non-overflow glyphs (normal prewarmed path)
-  // We distinguish overflow-with-no-bitmap from non-overflow by checking isOverflowGlyph().
-  if (fontData->glyphMissCtx) {
-    auto* sdFont = SdCardFont::fromMissCtx(fontData->glyphMissCtx);
-    if (sdFont->isOverflowGlyph(glyph)) {
-      return sdFont->getOverflowBitmap(glyph);  // may be nullptr for zero-width glyphs
-    }
-  }
   return &fontData->bitmap[glyph->dataOffset];
-}
-
-void GfxRenderer::ensureSdCardFontReady(int fontId, const char* utf8Text, uint8_t styleMask) const {
-  auto it = sdCardFonts_.find(fontId);
-  if (it != sdCardFonts_.end()) {
-    std::string shaped;
-    appendShapedRtlTokens(utf8Text, shaped);
-    int missed = it->second->buildAdvanceTable(utf8Text, styleMask, shaped.empty() ? nullptr : shaped.c_str());
-    if (missed > 0) {
-      LOG_DBG("GFX", "ensureSdCardFontReady: %d glyph(s) not found", missed);
-    }
-    return;
-  }
-  // TTF (vector) fonts need nothing here: getGlyph faults glyphs in on demand
-  // (glyphMissHandler), and the page's set is batch-warmed by the render scan's
-  // prewarmCache(). Pre-faulting a whole chapter's text during layout would just
-  // thrash the page-bounded cache, so it is intentionally omitted.
-}
-
-void GfxRenderer::ensureSdCardFontReady(const int fontId, const char* const* segments, const size_t* segmentLens,
-                                        const size_t segmentCount, const bool includeSpace, const bool includeHyphen,
-                                        const uint8_t styleMask, const bool includeSmallCaps) const {
-  auto it = sdCardFonts_.find(fontId);
-  if (it != sdCardFonts_.end()) {
-    // Augment the persistent advance-only table for layout measurement.
-    // The table survives across paragraphs/sections (capped per font), so
-    // repeated indexing of the same SD font amortizes glyph-metric SD reads.
-    std::string shaped;
-    for (size_t seg = 0; seg < segmentCount; seg++) {
-      const char* p = segments[seg];
-      const char* const end = p + segmentLens[seg];
-      while (p < end) {
-        appendShapedRtlTokens(p, shaped);
-        p += strlen(p) + 1;
-      }
-    }
-    int missed =
-        it->second->buildAdvanceTablePacked(segments, segmentLens, segmentCount, includeSpace, includeHyphen, styleMask,
-                                            shaped.empty() ? nullptr : shaped.c_str(), includeSmallCaps);
-    if (missed > 0) {
-      LOG_DBG("GFX", "ensureSdCardFontReady: %d glyph(s) not found", missed);
-    }
-    return;
-  }
-  // TTF (vector) fonts: nothing to do — glyphs fault in on demand at getGlyph
-  // and the page is batch-warmed by the render scan (see the other overload).
 }
 
 void GfxRenderer::begin() {
@@ -181,10 +72,8 @@ void GfxRenderer::begin() {
 
   // Evictable-cache sinks for the SDK memory manager: layout's OOM choke
   // points (WordStore/TextBlock) call ensureFree() to flush these and retry
-  // before failing a section build. Both caches rebuild transparently from SD
-  // or flash on the next glyph access. The SD-font persistent advance table is
-  // deliberately NOT a sink: evicting it mid-paragraph would make later
-  // measurements in the same layout pass return 0-width advances.
+  // before failing a section build. The caches rebuild transparently from SD
+  // or flash on the next glyph access.
   auto& memoryManager = freeink::MemoryManager::instance();
   memoryManager.registerSink({"gfx.renderGlyphCache", 50, [this](size_t) -> size_t {
                                 if (!fontCacheManager_ || fontCacheManager_->isScanning()) return 0;
@@ -193,18 +82,10 @@ void GfxRenderer::begin() {
                                 const size_t after = freeink::MemoryManager::instance().freeBytes();
                                 return after > before ? after - before : 0;
                               }});
-  memoryManager.registerSink({"gfx.sdFontMini", 60, [this](size_t) -> size_t {
-                                const size_t before = freeink::MemoryManager::instance().freeBytes();
-                                for (auto& entry : sdCardFonts_) {
-                                  if (entry.second) entry.second->clearCache();
-                                }
-                                const size_t after = freeink::MemoryManager::instance().freeBytes();
-                                return after > before ? after - before : 0;
-                              }});
 #if CROSSPOINT_VECTOR_FONTS
-  // TTF glyph arenas are safe to shed mid-layout, unlike the SD-font advance
-  // table: metrics re-fault through FreeType with identical values, so layout
-  // cannot silently corrupt — the cost is re-rasterizing on the next draw.
+  // TTF glyph arenas are safe to shed mid-layout: metrics re-fault through
+  // FreeType with identical values, so layout cannot silently corrupt — the
+  // cost is re-rasterizing on the next draw.
   memoryManager.registerSink({"gfx.ttfGlyphArenas", 70, [this](size_t) -> size_t {
                                 const size_t before = freeink::MemoryManager::instance().freeBytes();
                                 for (auto& entry : ttfFonts_) {
@@ -297,62 +178,6 @@ int GfxRenderer::resolveTextFontId(const int fontId, const char* text, const Epd
     }
   }
   return fontId;
-}
-
-void GfxRenderer::prewarmFallbackText(const int fontId, const TextGetter getter, const void* ctx,
-                                      const uint32_t textCount, const EpdFontFamily::Style style) const {
-  if (getter == nullptr || textCount == 0) {
-    return;
-  }
-  // Resolve the fallback id from the first string that actually redirects; a
-  // screen with no non-Latin strings resolves nothing and this is a no-op.
-  int fallbackFontId = fontId;
-  for (uint32_t i = 0; i < textCount && fallbackFontId == fontId; i++) {
-    const char* text = getter(ctx, i);
-    if (text == nullptr || *text == '\0') continue;
-    fallbackFontId = resolveTextFontId(fontId, text, style);
-  }
-  if (fallbackFontId == fontId) {
-    return;
-  }
-  const auto sdIt = sdCardFonts_.find(fallbackFontId);
-  if (sdIt == sdCardFonts_.end()) {
-    return;
-  }
-  const uint8_t styleMask = static_cast<uint8_t>(1u << (static_cast<uint8_t>(style) & 0x03));
-  // Append one virtual index for U+2026: truncation measures every long row
-  // as "label…", so an ellipsis missing from the batch forces a union rebuild
-  // on the first repaint.
-  struct WrapCtx {
-    TextGetter getter;
-    const void* ctx;
-    uint32_t count;
-  } wrap{getter, ctx, textCount};
-  const auto withEllipsis = [](const void* wc, uint32_t i) -> const char* {
-    const auto* w = static_cast<const WrapCtx*>(wc);
-    return i < w->count ? w->getter(w->ctx, i) : "\xe2\x80\xa6";
-  };
-  // loadKernLig=false: see ensureSdGlyphsResident below.
-  sdIt->second->prewarm(withEllipsis, &wrap, textCount + 1, styleMask, /*metadataOnly=*/false,
-                        /*loadKernLig=*/false);
-}
-
-void GfxRenderer::ensureSdGlyphsResident(const int fontId, const char* text, const EpdFontFamily::Style style,
-                                         const bool metadataOnly) const {
-  const auto sdIt = sdCardFonts_.find(fontId);
-  if (sdIt == sdCardFonts_.end()) {
-    return;
-  }
-  // SUP/SUB bits don't select a distinct .cpfont style bitstream — mask to the
-  // base style. resolveStyleMask() inside prewarm folds absent styles.
-  // loadKernLig=false: redirected fallback strings (non-Latin titles,
-  // filenames) have no useful kern pairs, and the ~3KB class-table load plus
-  // per-rebuild mini-matrix build cost heap and SD time exactly where these
-  // strings live (heap-tight UI screens). The reader's PrewarmScope path keeps
-  // kern; a kern-wanting request that subset-hits a kern-free mini tops the
-  // matrix up in prewarmStyle without re-reading glyphs.
-  const uint8_t styleMask = static_cast<uint8_t>(1u << (static_cast<uint8_t>(style) & 0x03));
-  sdIt->second->prewarm(text, styleMask, metadataOnly, /*loadKernLig=*/false);
 }
 
 // Translate logical (x,y) coordinates to physical panel coordinates based on current orientation
@@ -800,13 +625,6 @@ int GfxRenderer::getTextWidth(const int fontId, const char* text, const EpdFontF
   std::string visual;
   const char* renderedText = resolveVisualText(text, visual, baseDir);
 
-  // Redirected to the SD fallback: batch-load the string's glyphs so the
-  // per-codepoint measurement loop below doesn't fault them in one SD read
-  // at a time (#2725).
-  if (resolvedFontId != fontId) {
-    ensureSdGlyphsResident(resolvedFontId, renderedText, style, true);
-  }
-
   int w = 0, h = 0;
   fontIt->second.getTextDimensions(renderedText, &w, &h, style);
   return w;
@@ -827,6 +645,11 @@ bool GfxRenderer::getGlyphBox(const int fontId, const uint32_t cp, const EpdFont
   top = glyph->top;
   advanceX = fp4::toPixel(glyph->advanceX);
   return true;
+}
+
+bool GfxRenderer::fontHasCodepoint(const int fontId, const uint32_t cp, const EpdFontFamily::Style style) const {
+  const auto fontIt = fontMap.find(fontId);
+  return fontIt != fontMap.end() && fontIt->second.hasCodepoint(cp, style);
 }
 
 void GfxRenderer::drawScaledGlyph(const int fontId, const uint32_t cp, const EpdFontFamily::Style style,
@@ -884,12 +707,6 @@ void GfxRenderer::drawText(const int fontId, const int x, const int y, const cha
   if (fontCacheManager_ && fontCacheManager_->isScanning()) {
     fontCacheManager_->recordText(renderedText, resolvedFontId, style);
     return;
-  }
-
-  // Redirected to the SD fallback: batch-load the string's glyphs so the draw
-  // loop below doesn't fault them in one SD read at a time (#2725).
-  if (resolvedFontId != fontId) {
-    ensureSdGlyphsResident(resolvedFontId, renderedText, style, false);
   }
 
   const auto fontIt = fontMap.find(resolvedFontId);
@@ -2236,12 +2053,6 @@ bool GfxRenderer::copyBufferToRegion(int lx, int ly, int lw, int lh, const uint8
 }
 
 int GfxRenderer::getSpaceWidth(const int fontId, const EpdFontFamily::Style style) const {
-  // Advance table fast-path for SD card fonts during layout
-  auto sdIt = sdCardFonts_.find(fontId);
-  if (sdIt != sdCardFonts_.end() && sdIt->second->hasAdvanceTable()) {
-    return fp4::toPixel(getSdCardSpaceAdvance(*sdIt->second, style));
-  }
-
   const auto fontIt = fontMap.find(fontId);
   if (fontIt == fontMap.end()) {
     LOG_ERR("GFX", "Font %d not found", fontId);
@@ -2254,14 +2065,6 @@ int GfxRenderer::getSpaceWidth(const int fontId, const EpdFontFamily::Style styl
 
 int GfxRenderer::getSpaceAdvance(const int fontId, const uint32_t leftCp, const uint32_t rightCp,
                                  const EpdFontFamily::Style style) const {
-  // Advance table fast-path for SD card fonts during layout.
-  // Kern data is not loaded during layout (consistent with previous metadataOnly behavior),
-  // so we return just the space advance without kerning.
-  auto sdIt = sdCardFonts_.find(fontId);
-  if (sdIt != sdCardFonts_.end() && sdIt->second->hasAdvanceTable()) {
-    return fp4::toPixel(getSdCardSpaceAdvance(*sdIt->second, style));
-  }
-
   const auto fontIt = fontMap.find(fontId);
   if (fontIt == fontMap.end()) return 0;
   const auto& font = fontIt->second;
@@ -2294,46 +2097,6 @@ int GfxRenderer::getTextAdvanceX(const int fontId, const char* text, EpdFontFami
   // right margin.
   std::string visual;
   text = resolveVisualText(text, visual, baseDir);
-
-  // Advance table fast-path for SD card fonts during layout.
-  // Snap each advance like drawText. Kerning/ligature data is not resident
-  // during layout, so kerned-pair steps can still differ.
-  auto sdIt = sdCardFonts_.find(resolvedFontId);
-  if (mode == TextMeasureMode::Layout && sdIt != sdCardFonts_.end() && sdIt->second->hasAdvanceTable()) {
-    int widthPx = 0;
-    int32_t prevAdvanceFP = 0;
-    uint32_t prevCp = 0;
-    const bool isSupSub = (style & (EpdFontFamily::SUP | EpdFontFamily::SUB)) != 0;
-    const uint8_t styleIdx = resolveSdCardStyle(*sdIt->second, style);
-    const auto fontIt = fontMap.find(resolvedFontId);
-    if (fontIt == fontMap.end()) {
-      LOG_ERR("GFX", "Font %d not found", resolvedFontId);
-      return 0;
-    }
-    const auto& font = fontIt->second;
-    while (uint32_t cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&text))) {
-      // RTL vowel marks (niqqud/harakat) and combining marks are zero-advance overlays in drawText.
-      if (BidiUtils::isTransparentMark(cp) || utf8IsCombiningMark(cp)) {
-        continue;
-      }
-      const uint32_t smallCapCp = (style & EpdFontFamily::SMALL_CAPS) ? utf8SmallCapsUpper(cp) : cp;
-      const bool isSmallCap = smallCapCp != cp;
-      cp = smallCapCp;
-      int32_t advFP = sdIt->second->getAdvance(cp, styleIdx);
-      if (advFP == 0 || (syntheticGlyph::isSolid(cp) && !font.hasCodepoint(cp, style))) {
-        EpdGlyph solidFallback;
-        const EpdGlyph* glyph = font.getGlyphMetrics(cp, solidFallback, style);
-        advFP = glyph ? glyph->advanceX : 0;
-      }
-      if (prevCp != 0) {
-        widthPx += fp4::toPixel(prevAdvanceFP) + trackingBetween(prevCp, cp, tracking);
-      }
-      prevAdvanceFP = isSupSub ? (advFP + 1) / 2 : (isSmallCap ? scaleSmallCapAdvance(advFP) : advFP);
-      prevCp = cp;
-    }
-    widthPx += fp4::toPixel(prevAdvanceFP);  // final glyph's advance
-    return widthPx;
-  }
 
   const auto fontIt = fontMap.find(resolvedFontId);
   if (fontIt == fontMap.end()) {
@@ -2495,11 +2258,6 @@ void GfxRenderer::drawTextRotated90CW(const int fontId, const int x, const int y
 
   // Route non-Latin strings to the fallback font (see resolveTextFontId).
   const int resolvedFontId = resolveTextFontId(fontId, text, style);
-  // Redirected to the SD fallback: batch-load the string's glyphs so the draw
-  // loop below doesn't fault them in one SD read at a time (#2725).
-  if (resolvedFontId != fontId) {
-    ensureSdGlyphsResident(resolvedFontId, text, style, false);
-  }
   const auto fontIt = fontMap.find(resolvedFontId);
   if (fontIt == fontMap.end()) {
     LOG_ERR("GFX", "Font %d not found", resolvedFontId);

@@ -993,7 +993,7 @@ if kern_map:
     # entry as the packed EpdKernClassEntry, but the binary search only reads codepoints, so
     # keeping the payload out of the searched array shrinks its footprint by a third and makes
     # every read naturally aligned. Measured -13 to -14% on the class lookup, which is ~96% of
-    # getKerning(). SD-card fonts keep the packed form because .cpfont maps it in place.
+    # getKerning().
     for side, entries in (("Left", kern_left_classes), ("Right", kern_right_classes)):
         print(f"static const uint16_t {font_name}Kern{side}Codepoints[] = {{")
         for chunk in chunks([cp for cp, _ in entries], 12):
@@ -1006,8 +1006,7 @@ if kern_map:
 
     # Sparse (CSR) kerning. The dense leftClass x rightClass matrix is overwhelmingly zero --
     # measured 86.6% across the built-in set -- so storing only the non-zero entries is roughly a
-    # quarter of the size. Values are unchanged, so nothing repaginates. SD-card fonts still emit
-    # the dense matrix (fontconvert_sdcard.py): .cpfont maps it in place.
+    # quarter of the size. Values are unchanged, so nothing repaginates.
     row_offsets = []
     sparse_cols = []
     sparse_vals = []

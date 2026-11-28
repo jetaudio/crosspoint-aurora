@@ -16,6 +16,7 @@ class BmpViewerActivity final : public Activity {
 
  private:
   void loadSiblingImages();
+  void drawViewerControls(const MappedInputManager::Labels& labels) const;
   void doSetSleepCover();
   bool canSetSleepCover() const;
   bool renderImage();

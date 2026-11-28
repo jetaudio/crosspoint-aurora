@@ -24,7 +24,7 @@ class MappedInputManager;
 // clears the screen: the page stays visible around the chrome.
 class ReaderToolbarUi : public UiAppHost {
  public:
-  enum class Event { None, Dismiss, Tool, PrevChapter, NextChapter, Scrub, Row };
+  enum class Event { None, Dismiss, Home, Tool, PrevChapter, NextChapter, Scrub, Row, Page };
 
   struct Model {
     bool panel = false;  // false = toolbar, true = a Contents/Text/More panel

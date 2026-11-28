@@ -22,6 +22,13 @@ class HalPowerManager {
   mutable uint16_t _batteryCachedMillivolts = 0;    // Last read pack voltage, 0 = never read
   mutable unsigned long _millivoltsLastPollMs = 0;  // Its own timestamp: the two reads are independent
 
+#if FREEINK_DEVICE_PICCO
+  mutable BatteryMonitor::Status piccoBatteryStatus_;
+  mutable unsigned long piccoBatteryPollMs_ = 0;
+  mutable bool piccoBatteryPolled_ = false;
+  SemaphoreHandle_t piccoBatteryMutex_ = nullptr;
+#endif
+
   enum LockMode { None, NormalSpeed };
   LockMode currentLockMode = None;
   SemaphoreHandle_t modeMutex = nullptr;  // Protect access to currentLockMode
@@ -49,17 +56,24 @@ class HalPowerManager {
   // pack is disconnected outright (see HalGPIO::enterChargerShipMode). If the
   // board is still alive afterwards -- no such charger, or running from USB --
   // it continues into ordinary deep sleep.
-  // wakeOnHeldButton: arm the wake without waiting for the power button's
-  // release, so a press that is still down wakes the device straight back up
-  // through the normal power-button wake path.
-  void startDeepSleep(HalGPIO& gpio, bool powerOff = false, bool wakeOnHeldButton = false) const;
+  // restartForUsbWake: a validated USB wake restarts after normal teardown.
+  void startDeepSleep(HalGPIO& gpio, bool powerOff = false, bool restartForUsbWake = false) const;
+
+  // Called at each step of startDeepSleep() with 0 (power latch held), 1
+  // (switched rails cut) and 2 (about to arm the wake pin and stop the chip),
+  // so the application can leave a trace that survives a power cut.
+  using SleepStepHook = void (*)(uint8_t step);
+  static void setSleepStepHook(SleepStepHook hook);
 
 #if FREEINK_DEVICE_PICCO
   // While USB powers the device, light-sleep instead of deep sleep (deep sleep
   // cannot observe the charger), calling onStatus whenever the charging state
   // or percentage changes. Returns true when the power button ended the hold,
   // false when USB went away or was never present.
-  bool holdWhileUsbPowered(HalGPIO& gpio, void (*onStatus)(bool charging, uint16_t percent)) const;
+  static bool powerHeldThrough(HalGPIO& gpio, uint16_t durationMs);
+  bool holdWhileUsbPowered(HalGPIO& gpio, bool holdToWake, uint16_t thresholdMs,
+                           void (*onStatus)(const BatteryMonitor::Status&)) const;
+  BatteryMonitor::Status getPiccoBatteryStatus() const;
 #endif
 
   // Get battery percentage (range 0-100)

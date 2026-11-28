@@ -29,12 +29,12 @@ constexpr size_t MIN_SIZE_FOR_POPUP = 10 * 1024;  // 10KB
 constexpr size_t PARSE_BUFFER_SIZE = 1024;
 
 // A drop cap spans this many body lines tall (also the target for scaling the body glyph).
-constexpr int DROPCAP_LINE_SPAN = 3;
 
-// True when a codepoint is an alphabetic initial worth enlarging as a drop cap (a leading
+// True when a codepoint is a letter or digit initial worth enlarging as a drop cap (a leading
 // quote is enlarged with the letter, but pure punctuation is never capped on its own).
 static bool isDropCapInitial(const uint32_t cp) {
   return ((cp | 0x20) >= 'a' && (cp | 0x20) <= 'z')  // ASCII letters
+         || (cp >= '0' && cp <= '9')                 // digits (a chapter opening on a year or number)
          || (cp >= 0x00C0 && cp <= 0x024F)           // Latin-1 Supplement + Latin Extended-A/B
          || (cp >= 0x0370 && cp <= 0x03FF)           // Greek
          || (cp >= 0x0400 && cp <= 0x04FF)           // Cyrillic
@@ -838,9 +838,34 @@ void ChapterHtmlSlimParser::breakTextLine(const BlockStyle& style) {
   if (currentTextBlock && (hasText || effectivePreserveWhitespace)) currentTextBlock->suppressFirstLineIndent();
 }
 
+void ChapterHtmlSlimParser::breakLineForBlockInline() {
+  pendingInlineBreak = false;
+  if (partWordBufferIndex > 0) flushPartWordBuffer();
+  nextWordContinues = false;
+  // Nothing on the line yet: the element already starts one. (breakTextLine()
+  // on an empty block would add a blank line instead.)
+  if (!currentTextBlock || currentTextBlock->isEmpty()) return;
+  if (currentBlockIsHeading && headingOwnsChapterTitle) chapterTitleContinues = true;
+  // A heading split into a number line and a title line would push the title
+  // one line further down the page than the same heading on a single line. Take
+  // that line back out of the space above the heading, once per heading.
+  if (currentBlockIsHeading && !headingLifted) {
+    headingLifted = true;
+    auto& style = currentTextBlock->getBlockStyle();
+    int lift = renderer.getLineHeight(fontId, lineCompression);
+    const int fromMargin = std::min<int>(lift, std::max<int>(0, style.marginTop));
+    style.marginTop = static_cast<int16_t>(style.marginTop - fromMargin);
+    lift -= fromMargin;
+    const int fromPadding = std::min<int>(lift, std::max<int>(0, style.paddingTop));
+    style.paddingTop = static_cast<int16_t>(style.paddingTop - fromPadding);
+  }
+  breakTextLine(blockStyleStack.back().withoutTop().withoutBottom());
+}
+
 // start a new text block if needed
 void ChapterHtmlSlimParser::startNewTextBlock(const BlockStyle& blockStyle, const bool paragraphEnd) {
   if (stopRequested) return;
+  pendingInlineBreak = false;  // the block ended: nothing left to break before
   nextWordContinues = false;  // New block = new paragraph, no continuation
   if (currentTextBlock) {
     // already have a text block running and it is empty - just reuse it
@@ -1055,7 +1080,6 @@ void ChapterHtmlSlimParser::addTableRowSeparator() {
 bool ChapterHtmlSlimParser::measureTableColumns(HalFile& file, TableColumnMeasure& out) const {
   out = TableColumnMeasure{};
   constexpr size_t MAX_SCAN_BYTES = 32 * 1024;
-  const bool sdFont = renderer.isSdCardFont(fontId);
   const int spaceWidth = renderer.getSpaceWidth(fontId, EpdFontFamily::REGULAR);
 
   char buffer[96];
@@ -1077,7 +1101,6 @@ bool ChapterHtmlSlimParser::measureTableColumns(HalFile& file, TableColumnMeasur
   const auto flushChunk = [&] {
     if (wordLength == 0) return;
     word[wordLength] = '\0';
-    if (sdFont) renderer.ensureSdCardFontReady(fontId, word, static_cast<uint8_t>(1u << style));
     wordWidth += renderer.getTextAdvanceX(fontId, word, style);
     wordLength = 0;
   };
@@ -2188,6 +2211,9 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     self->pushBlockStyle(accumulated);
     self->startNewTextBlock(accumulated.withoutBottom());
     self->currentBlockIsHeading = true;  // capture this block's text as the chapter title
+    self->chapterTitleContinues = false;
+    self->headingOwnsChapterTitle = self->chapterTitle.empty();
+    self->headingLifted = false;
     self->pushBlockTextStyleEntry(cssStyle);
     self->armFirstLetterDropCap(name, classAttr, idAttr);
     self->boldUntilDepth = std::min(self->boldUntilDepth, self->depth);
@@ -2352,7 +2378,11 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
     // <small>/<big> default to the browser's relative sizes.
     const float tagScale = strcmp(name, "small") == 0 ? 0.83f : (strcmp(name, "big") == 0 ? 1.2f : 0.0f);
     const bool sized = cssStyle.hasFontSize() || tagScale > 0.0f;
-    if (sized || cssStyle.hasFontWeight() || cssStyle.hasFontStyle() || cssStyle.hasTextDecoration() ||
+    // `display: block` on an inline element (a chapter number and its title as
+    // two spans of one heading, say) puts its text on a line of its own.
+    const bool blockInline = self->tableDepth == 0 && cssStyle.hasDisplay() && cssStyle.display == CssDisplay::Block;
+    if (blockInline) self->breakLineForBlockInline();
+    if (blockInline || sized || cssStyle.hasFontWeight() || cssStyle.hasFontStyle() || cssStyle.hasTextDecoration() ||
         cssStyle.hasSmallCaps() || cssStyle.defined.whiteSpace || cssStyle.hasDirection() ||
         cssStyle.hasVerticalAlign() || inheritedTableTextAlign) {
       // Flush buffer before style change so preceding text gets current style
@@ -2362,6 +2392,7 @@ void XMLCALL ChapterHtmlSlimParser::startElement(void* userData, const XML_Char*
       }
       StyleStackEntry entry;
       entry.depth = self->depth;  // Track depth for matching pop
+      entry.displayBlock = blockInline;
       if (cssStyle.hasFontWeight()) {
         entry.hasBold = true;
         entry.bold = cssStyle.fontWeight == CssFontWeight::Bold;
@@ -2433,6 +2464,16 @@ void XMLCALL ChapterHtmlSlimParser::characterData(void* userData, const XML_Char
     }
     if (onlyWhitespace) {
       return;
+    }
+  }
+
+  // Text after a closed `display: block` element starts its own line.
+  if (self->pendingInlineBreak) {
+    for (int i = 0; i < len; ++i) {
+      if (!isWhitespace(s[i])) {
+        self->breakLineForBlockInline();
+        break;
+      }
     }
   }
 
@@ -2868,8 +2909,12 @@ void XMLCALL ChapterHtmlSlimParser::endElement(void* userData, const XML_Char* n
   // Pop from inline style stack if we pushed an entry at this depth
   // This handles all inline elements: b, i, u, span, etc.
   if (!self->inlineStyleStack.empty() && self->inlineStyleStack.back().depth == self->depth) {
+    const bool blockInline = self->inlineStyleStack.back().displayBlock;
     self->inlineStyleStack.pop_back();
     self->updateEffectiveInlineStyle();
+    // Whatever follows a `display: block` element starts on the next line -- once
+    // something does follow (see pendingInlineBreak).
+    if (blockInline && !insideSkippedSubtree) self->pendingInlineBreak = true;
   }
 
   // Clear block style when leaving header or block elements
@@ -3259,7 +3304,7 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
   }
 
   const int requiredHeight = line->getDropcapScale() > 0 && !currentPage->elements.empty()
-                                 ? std::max(contentHeight, DROPCAP_LINE_SPAN * lineHeight)
+                                 ? std::max(contentHeight, chapterDropCapLines * lineHeight)
                                  : contentHeight;
   if (currentPageNextY + requiredHeight > viewportHeight) {
     dropCapWrapActive = false;
@@ -3273,7 +3318,7 @@ void ChapterHtmlSlimParser::addLineToPage(std::unique_ptr<TextBlock> line, const
   // Record the cap's vertical span when its line is placed, so the following paragraphs'
   // leading lines wrap around it (a cap is usually taller than its own paragraph).
   if (line->getDropcapScale() > 0) {
-    dropCapWrapBottomY = currentPageNextY + DROPCAP_LINE_SPAN * lineHeight;
+    dropCapWrapBottomY = currentPageNextY + chapterDropCapLines * lineHeight;
     dropCapWrapActive = true;
   }
 
@@ -3340,6 +3385,10 @@ void ChapterHtmlSlimParser::makePages(const bool includeLastLine, const bool par
     if (currentBlockIsHeading) {
       if (chapterTitle.empty()) {
         chapterTitle = currentTextBlock->getPlainText();
+      } else if (chapterTitleContinues && !chapterTitleConsumed) {
+        // A later line of the same heading (see breakLineForBlockInline).
+        chapterTitle += ' ';
+        chapterTitle += currentTextBlock->getPlainText();
       }
       // fall through: the heading itself is still laid out and rendered
     } else if (!chapterTitleConsumed && !chapterTitle.empty() &&
@@ -3375,13 +3424,34 @@ void ChapterHtmlSlimParser::makePages(const bool includeLastLine, const bool par
     if (currentTextBlock->buildDropCapPrefix(capText, letterCp, letterStyle) && isDropCapInitial(letterCp)) {
       const bool useFace = dropCapFontId != 0 &&
                            renderer.getGlyphBox(dropCapFontId, letterCp, EpdFontFamily::REGULAR, gw, gh, gtop, gadv) &&
-                           gh > 0 && gadv > 0;
+                           gh > 0 && gadv > 0 &&
+                           // Many decorative faces carry letters only: a digit they lack is drawn by
+                           // scaling the body glyph instead of the face's missing-glyph box.
+                           (letterCp < '0' || letterCp > '9' ||
+                            renderer.fontHasCodepoint(dropCapFontId, letterCp, EpdFontFamily::REGULAR));
       const int measureFontId = useFace ? dropCapFontId : fontId;
       const EpdFontFamily::Style measureStyle = useFace ? EpdFontFamily::REGULAR : letterStyle;
       int scale = 1;  // sentinel: draw natively with the dedicated drop-cap face
+      // A decorative face often carries letters only. Leave out an opening quote or bracket it
+      // cannot draw rather than show the missing-glyph box beside the initial; the punctuation
+      // is still stripped from the paragraph, so it is hidden, not moved into the body text.
+      uint8_t stripCodepoints = 0;
+      if (useFace) {
+        std::string drawable;
+        const auto* prefixPtr = reinterpret_cast<const unsigned char*>(capText.c_str());
+        uint32_t prefixCp;
+        while ((prefixCp = utf8NextCodepoint(&prefixPtr)) != 0) {
+          ++stripCodepoints;
+          const bool isLetter = *prefixPtr == 0;  // the initial closes the prefix
+          if (isLetter || renderer.fontHasCodepoint(dropCapFontId, prefixCp, EpdFontFamily::REGULAR)) {
+            utf8AppendCodepoint(prefixCp, drawable);
+          }
+        }
+        capText = std::move(drawable);
+      }
       if (useFace || (renderer.getGlyphBox(fontId, letterCp, letterStyle, gw, gh, gtop, gadv) && gh > 0 && gadv > 0)) {
         if (!useFace) {
-          scale = std::clamp((DROPCAP_LINE_SPAN * lineHeight + gh / 2) / gh, 2, 4);
+          scale = std::clamp((chapterDropCapLines * lineHeight + gh / 2) / gh, 2, 4);
         }
         // Reserve the full prefix width (leading quote, if any, plus the letter) in the
         // same face that will draw it, so the body text wraps clear of the cap.
@@ -3398,7 +3468,8 @@ void ChapterHtmlSlimParser::makePages(const bool includeLastLine, const bool par
         dropCapSpec.text = capText;
         dropCapSpec.style = measureStyle;
         dropCapSpec.scale = static_cast<uint8_t>(scale);
-        dropCapSpec.lineSpan = DROPCAP_LINE_SPAN;
+        dropCapSpec.lineSpan = chapterDropCapLines;
+        dropCapSpec.stripCodepoints = stripCodepoints;
         dropCapSpec.insetWidth = static_cast<uint16_t>(capAdvance * scale + spaceWidth);
         dropCapPtr = &dropCapSpec;
         dropCapDone = true;                              // committed; later paragraphs won't re-arm
@@ -3436,21 +3507,21 @@ void ChapterHtmlSlimParser::makePages(const bool includeLastLine, const bool par
     layoutParagraph = currentTextBlock.get();
     layoutParagraphHasDropCap = dropCapPtr != nullptr;
     currentTextBlock->layoutAndExtractLines(
-      renderer, layoutFontId, effectiveWidth,
-      [this](std::unique_ptr<TextBlock> textBlock, const uint32_t offset) {
-        // Apply top spacing before the paragraph (stored in pixels) only on the first line of this block
-        if (wordsExtractedInBlock == 0) {
-          const auto& blockStyle = currentTextBlock->getBlockStyle();
-          if (blockStyle.marginTop > 0) {
-            currentPageNextY += blockStyle.marginTop;
+        renderer, layoutFontId, effectiveWidth,
+        [this](std::unique_ptr<TextBlock> textBlock, const uint32_t offset) {
+          // Apply top spacing before the paragraph (stored in pixels) only on the first line of this block
+          if (wordsExtractedInBlock == 0) {
+            const auto& blockStyle = currentTextBlock->getBlockStyle();
+            if (blockStyle.marginTop > 0) {
+              currentPageNextY += blockStyle.marginTop;
+            }
+            if (blockStyle.paddingTop > 0) {
+              currentPageNextY += blockStyle.paddingTop;
+            }
           }
-          if (blockStyle.paddingTop > 0) {
-            currentPageNextY += blockStyle.paddingTop;
-          }
-        }
-        addLineToPage(std::move(textBlock), offset);
-      },
-      includeLastLine, characterSpacing, wordSpacingPercent, SIZE_MAX, &stopRequested, dropCapPtr, applySmallCaps);
+          addLineToPage(std::move(textBlock), offset);
+        },
+        includeLastLine, characterSpacing, wordSpacingPercent, SIZE_MAX, &stopRequested, dropCapPtr, applySmallCaps);
     layoutParagraph = nullptr;
   }
   if (stopRequested) return;

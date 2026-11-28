@@ -29,6 +29,7 @@ struct UiSliderDialogSpec {
   freeink::ui::ActionId sliderAction = 0;
   freeink::ui::ActionId stepAction = 0;  // dispatched with value -1 / +1
   freeink::ui::ActionId okAction = 0;
+  freeink::ui::ActionId cancelAction = 0;
   // Absorbs taps on the dialog body (needs no handler); the activity treats
   // an unrouted release with real coordinates as tap-outside = cancel.
   freeink::ui::ActionId chromeAction = 0;
@@ -113,14 +114,26 @@ inline void buildSliderDialogScreen(UiAppHost::UiScreen& screen, freeink::ui::Gf
   // Measured height minus one spaceMd: texts anchor to the top and the band/
   // buttons to the bottom, so the trim comes out of the air between the
   // readout and the slider band (which already carries its endpoints line).
+  const int16_t cancelHeight = touch && spec.cancelAction ? theme.minTouchSize : 0;
+  if (cancelHeight) props.padding.bottom += cancelHeight + props.gap;
   const int16_t height =
       fui::clampI16(fui::optionDialogHeight(screen.target(), props, width) - theme.spaceMd, 0, screenRect.height);
-  const fui::Rect dialog = fui::centeredRect(screenRect, fui::Size{width, height});
+  const auto dialog = fui::centeredRect(screenRect, fui::Size{width, height});
   // Chrome guard first, controls after: routing scans newest-first, so the
   // buttons and slider win inside the dialog and the guard absorbs the rest —
   // same pattern as OptionPopup.
   screen.frame().hit(dialog, spec.chromeAction, 0, fui::InputTouch);
   const fui::Rect band = fui::optionDialog(screen.frame(), dialog, props);
+  if (cancelHeight) {
+    fui::ButtonProps cancel;
+    cancel.label = tr(STR_CANCEL);
+    cancel.text = theme.bodyText;
+    cancel.action = spec.cancelAction;
+    cancel.inputMask = fui::InputTouch;
+    const auto inner = dialog.inset(fui::Insets{innerPadding, innerPadding, innerPadding, innerPadding});
+    const int16_t cancelTop = static_cast<int16_t>(inner.bottom() - cancelHeight);
+    fui::button(screen.frame(), fui::Rect{inner.x, cancelTop, inner.width, cancelHeight}, cancel);
+  }
 
   if (!touch) {
     // Two-line step hint (front buttons = fine step, side buttons = coarse

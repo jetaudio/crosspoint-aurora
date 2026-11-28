@@ -28,7 +28,7 @@ when changing a screen.
   routing. Reader overlays/end-of-book menus consume input before page turns.
   Reuse these owners instead of per-screen gesture or coordinate handlers.
 - Cover-grid themes and vector fonts require PSRAM capability; other boards
-  retain supported list themes and `.cpfont` fonts.
+  retain supported list themes and the built-in fonts.
 
 ### Logical Button Mapping
 
@@ -118,7 +118,7 @@ registration or build footprint.
 ### Runtime fonts and cache ownership
 
 [SD-font documentation](../../docs/sd-card-fonts.md) defines discovery, precedence,
-styles, sizes, and fallback. `.cpfont` works on all devices; vector TTF/OTF/TTC
+styles, sizes, and fallback. SD fonts are vector TTF/OTF/TTC only, which
 requires `CROSSPOINT_VECTOR_FONTS` and enabled PSRAM. Inspect `FontInstaller` and
 the web handler for current upload support.
 

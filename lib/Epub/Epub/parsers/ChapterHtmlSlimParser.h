@@ -64,6 +64,7 @@ class ChapterHtmlSlimParser {
   bool hyphenationEnabled;
   bool focusReadingEnabled;
   bool dropCapsEnabled;
+  uint8_t chapterDropCapLines;
   // Render the chapter's opening line in all-caps. Shares the opening-paragraph
   // arming with drop caps but commits independently (smallCapsDone).
   bool smallCapsFirstLine;
@@ -85,6 +86,19 @@ class ChapterHtmlSlimParser {
   bool currentBlockIsHeading = false;
   std::string chapterTitle;
   bool chapterTitleConsumed = false;
+  // The heading being captured was split across lines (a `display: block`
+  // span); its next line belongs to the same title.
+  bool chapterTitleContinues = false;
+  // The open heading is the one the title is being captured from.
+  bool headingOwnsChapterTitle = false;
+  // The open heading has already given up a line of top spacing to its own
+  // second line (see breakLineForBlockInline).
+  bool headingLifted = false;
+  // A `display: block` inline element has just closed: whatever inline content
+  // follows starts a new line. Deferred until that content arrives, so an element
+  // that ends its block leaves no empty line behind to swallow the block's
+  // bottom margin.
+  bool pendingInlineBreak = false;
   const CssParser* cssParser;
   bool embeddedStyle;
   uint8_t imageRendering;
@@ -108,11 +122,16 @@ class ChapterHtmlSlimParser {
     bool hasSub = false, sub = false;
     bool hasSmallCaps = false, smallCaps = false;
     bool hasWhiteSpace = false, preserveWhitespace = false;
+    // An inline element styled `display: block`: its text sits on its own line.
+    bool displayBlock = false;
     // Inline font size: a multiple of the parent size, or of the body size when rem.
     bool hasFontScale = false, fontScaleRem = false;
     float fontScale = 1.0f;
   };
   std::vector<StyleStackEntry> inlineStyleStack;
+  // Ends the current line for a `display: block` inline element, unless the
+  // line is still empty.
+  void breakLineForBlockInline();
   std::vector<BlockStyle> blockStyleStack;  // accumulated block styles from open ancestor elements
   CssStyle currentCssStyle;
   // Open elements by depth, for descendant/child CSS selectors. Deeper elements
@@ -327,7 +346,7 @@ class ChapterHtmlSlimParser {
       const bool embeddedStyle, const std::string& contentBase, const std::string& imageBasePath,
       const uint8_t imageRendering = 0, std::vector<std::string> tocAnchors = {},
       const std::function<void()>& popupFn = nullptr, const CssParser* cssParser = nullptr,
-      const bool dropCapsEnabled = false, const bool smallCapsFirstLine = false)
+      const bool dropCapsEnabled = false, const bool smallCapsFirstLine = false, const uint8_t dropCapLines = 3)
 
       : epub(epub),
         filepath(filepath),
@@ -343,6 +362,7 @@ class ChapterHtmlSlimParser {
         hyphenationEnabled(hyphenationEnabled),
         focusReadingEnabled(focusReadingEnabled),
         dropCapsEnabled(dropCapsEnabled),
+        chapterDropCapLines(dropCapLines),
         smallCapsFirstLine(smallCapsFirstLine),
         cssParser(cssParser),
         embeddedStyle(embeddedStyle),

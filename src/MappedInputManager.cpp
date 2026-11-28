@@ -14,6 +14,10 @@
 
 namespace fui = freeink::ui;
 
+bool MappedInputManager::powerDoubleClickEnabled() const {
+  return CrossPointSettings::hasPowerDoubleClick() && SETTINGS.doublePwrBtn != CrossPointSettings::IGNORE;
+}
+
 void MappedInputManager::update(const bool deferHomeButtonAction) const {
   remoteInput.reset();
   gpio.update();
@@ -23,9 +27,10 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
       BoardConfig::ACTIVE.inputStyle == BoardConfig::InputStyle::DigitalConfirmPowerHold &&
       gpio.wasReleased(HalGPIO::BTN_CONFIRM);
   // Shared keys are physically held before the SDK emits logical Power.
+  const uint16_t holdDuration = SETTINGS.getPowerButtonDuration();
   powerButtonInput.update(isPowerHeld(), powerReleased || sharedConfirmRelease,
-                          (powerHeld || powerReleased) ? gpio.getPowerButtonHeldTime() : 0,
-                          SETTINGS.getPowerButtonDuration());
+                          (powerHeld || powerReleased) ? gpio.getPowerButtonHeldTime() : 0, holdDuration,
+                          BoardConfig::isPicco() ? holdDuration : PowerButtonInput::LONG_PRESS_MS);
   const bool pagePressed =
       SETTINGS.vibration == CrossPointSettings::VIBRATION_TOUCH_PAGE && gpio.wasCapacitivePagePressed();
   HalHaptics::feedback(SETTINGS.vibration != CrossPointSettings::VIBRATION_OFF, pagePressed, SETTINGS.hapticIntensity);
@@ -44,8 +49,7 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
   }
   powerSleepFrame = false;
   powerSingleClickFrame = false;
-  const bool classifyPower =
-      CrossPointSettings::hasPowerDoubleClick() && SETTINGS.doublePwrBtn != CrossPointSettings::IGNORE;
+  const bool classifyPower = powerDoubleClickEnabled();
   if (classifyPower && !gpio.isPressed(HalGPIO::BTN_DOWN) && !powerButtonInput.suppressesHold() &&
       !wasPowerReleaseConsumed()) {
     const auto click = powerButtonClickInput.update(millis(), gpio.isPressed(HalGPIO::BTN_POWER),
@@ -98,6 +102,11 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
   // shortcut (see SHORT_PWRBTN).
   if (!classifyPower && homeAction == HomeButtonAction::Ignore && wasShortPowerReleased()) {
     switch (SETTINGS.shortPwrBtn) {
+      case CrossPointSettings::SLEEP:
+        powerSleepFrame = BoardConfig::isPicco() &&
+                          SETTINGS.piccoPowerButtonMode == CrossPointSettings::PICCO_POWER_PRESS &&
+                          !gpio.isPressed(HalGPIO::BTN_DOWN);
+        break;
       case CrossPointSettings::PWR_BOOKMARK:
         homeAction = HomeButtonAction::Bookmark;
         break;
@@ -492,7 +501,7 @@ bool MappedInputManager::wasLightPanelGesture() const {
 #if FREEINK_CAP_TOUCH
 bool MappedInputManager::wasPowerConfirmClick() const {
   if (!gpio.hasTouch() || SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::PWR_CONFIRM) return false;
-  if (CrossPointSettings::hasPowerDoubleClick() && SETTINGS.doublePwrBtn != CrossPointSettings::IGNORE) return false;
+  if (powerDoubleClickEnabled()) return false;
   return wasShortPowerReleased();
 }
 #endif
@@ -519,8 +528,7 @@ bool MappedInputManager::wasPressed(const Button button) const {
 }
 
 bool MappedInputManager::wasReleased(const Button button) const {
-  if (button == Button::Power && CrossPointSettings::hasPowerDoubleClick() &&
-      SETTINGS.doublePwrBtn != CrossPointSettings::IGNORE) {
+  if (button == Button::Power && powerDoubleClickEnabled()) {
     return false;  // Classified clicks are dispatched once through homeAction.
   }
   if (button == Button::Confirm && remoteInput.button == RemoteButton::Confirm) return true;

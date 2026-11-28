@@ -18,6 +18,7 @@
 #include "activities/ActivityResult.h"
 #include "clippings/ClippingText.h"
 #include "clippings/SelectionGeometry.h"
+#include "components/PiccoTapPager.h"
 #include "components/UIScale.h"
 #include "components/UITheme.h"
 #include "util/DictionaryRegistry.h"
@@ -156,7 +157,6 @@ bool ClipSelectionActivity::extractWords() {
     return false;
   }
   rowCount = 0;
-  const bool needsFontPrewarm = renderer.isSdCardFont(fontId);
   bool paragraphStartPending = false;
 
   for (size_t pageOffset = 0; pageOffset < pageCount(); ++pageOffset) {
@@ -166,18 +166,6 @@ bool ClipSelectionActivity::extractWords() {
       const auto& line = static_cast<const PageLine&>(*element);
       const auto& block = line.getBlock();
       if (!block || !block->valid()) continue;
-
-      if (needsFontPrewarm && block->wordCount() != 0) {
-        uint8_t styleMask = 0;
-        for (uint16_t i = 0; i < block->wordCount(); ++i) {
-          styleMask |= static_cast<uint8_t>(1U << (static_cast<uint8_t>(block->wordStyle(i)) & 0x03));
-        }
-        // Borrow the line's packed words to prepare advances before measuring, without copying or truncating text.
-        const char* text = block->wordText(0);
-        const uint16_t lastWord = block->wordCount() - 1;
-        const size_t textLength = block->wordText(lastWord) + block->wordTextLen(lastWord) + 1 - text;
-        renderer.ensureSdCardFontReady(fontId, &text, &textLength, 1, false, false, styleMask);
-      }
 
       const size_t lineStart = wordCount;
       const bool isRtl = block->getBlockStyle().isRtl;
@@ -495,6 +483,17 @@ void ClipSelectionActivity::loop() {
     return;
   }
   if (!touchDragSelecting && mappedInput.wasScreenTapped(touchX, touchY)) {
+    if (BoardConfig::isPicco()) {
+      if (const int step = PiccoTapPager::direction(tapPagerRect(), touchX, touchY, true)) {
+        if (step == 2) {
+          tapPagerAtTop = !tapPagerAtTop;
+          requestUpdate();
+        } else {
+          moveToPage(static_cast<int>(currentPageOffset) + step);
+        }
+        return;
+      }
+    }
     if (rangeStart >= 0) {
       const int action = actionAt(touchX, touchY);
       if (action >= 0) {
@@ -507,7 +506,19 @@ void ClipSelectionActivity::loop() {
                            selectionGeometry::contains(handleRect(first, true), touchX, touchY);
       const bool onEnd = words[last].pageOffset == currentPageOffset &&
                          selectionGeometry::contains(handleRect(last, false), touchX, touchY);
-      if (!onStart && !onEnd && !selectionContains(touchX, touchY)) cancel();
+      if (BoardConfig::isPicco()) {
+        if (onStart || onEnd) {
+          selected = onStart ? first : last;
+          rangeStart = onStart ? last : first;
+          requestUpdate();
+        } else if (const int hit = wordAt(touchX, touchY); hit >= 0) {
+          selectIndex(hit);
+        } else if (!selectionContains(touchX, touchY)) {
+          cancel();
+        }
+      } else if (!onStart && !onEnd && !selectionContains(touchX, touchY)) {
+        cancel();
+      }
     } else {
       const int hit = wordAt(touchX, touchY);
       if (hit < 0) {
@@ -554,7 +565,7 @@ void ClipSelectionActivity::loop() {
     touchDragPageEndIndex = -1;
     requestUpdate();
     return;
-  } else if (mappedInput.wasScreenTouchPressed(touchX, touchY)) {
+  } else if (!BoardConfig::isPicco() && mappedInput.wasScreenTouchPressed(touchX, touchY)) {
     if (rangeStart >= 0) {
       if (actionAt(touchX, touchY) >= 0) return;
       const int first = std::min(rangeStart, selected);
@@ -672,6 +683,13 @@ int ClipSelectionActivity::actionAt(const int x, const int y) const {
                                      actionCount());
 }
 
+Rect ClipSelectionActivity::tapPagerRect() const {
+  if (pageCount() <= 1) return {};
+  const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
+  return Rect{safe.x, tapPagerAtTop ? safe.y : safe.y + safe.height - PiccoTapPager::HEIGHT, safe.width,
+              PiccoTapPager::HEIGHT};
+}
+
 Rect ClipSelectionActivity::actionRect() const {
   Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
   const auto& metrics = UITheme::getInstance().getMetrics();
@@ -683,6 +701,17 @@ Rect ClipSelectionActivity::actionRect() const {
   safe.y = std::max(safe.y, top) + std::max(metrics.topPadding, metrics.verticalSpacing);
   safe.width = rightEdge - safe.x;
   safe.height = bottomEdge - safe.y;
+  if (BoardConfig::isPicco()) {
+    const auto bar = tapPagerRect();
+    if (bar.height > 0) {
+      if (bar.y <= safe.y) {
+        safe.y = std::max(safe.y, bar.y + bar.height);
+        safe.height = bottomEdge - safe.y;
+      } else {
+        safe.height = std::min(safe.height, bar.y - safe.y);
+      }
+    }
+  }
   const int font = uiScaleSpec().smallFontId;
   const int labelWidth =
       std::max({renderer.getTextWidth(font, tr(STR_LOOKUP)), renderer.getTextWidth(font, tr(STR_CLIP)),
@@ -850,6 +879,12 @@ void ClipSelectionActivity::render(RenderLock&&) {
       tr(STR_BACK), rangeStart < 0 ? tr(STR_SELECT) : (isLookup() ? tr(STR_LOOKUP) : tr(STR_DONE)), tr(STR_DIR_LEFT),
       tr(STR_DIR_RIGHT));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  if (BoardConfig::isPicco()) {
+    const auto bar = tapPagerRect();
+    if (bar.height > 0) {
+      PiccoTapPager::draw(renderer, bar, tapPagerAtTop ? tr(STR_DIR_DOWN) : tr(STR_DIR_UP));
+    }
+  }
   renderer.displayBuffer();
 
   lastRenderedPageOffset = currentPageOffset;

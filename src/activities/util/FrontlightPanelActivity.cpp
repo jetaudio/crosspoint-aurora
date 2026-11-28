@@ -29,6 +29,7 @@ constexpr fui::ActionId ACTION_WARMTH = 2;
 constexpr fui::ActionId ACTION_TOGGLE = 3;
 constexpr fui::ActionId ACTION_BRIGHTNESS_STEP = 4;
 constexpr fui::ActionId ACTION_WARMTH_STEP = 5;
+constexpr fui::ActionId ACTION_CLOSE = 7;
 constexpr fui::ActionId ACTION_TILE = 6;  // value = tile index
 
 // iOS-style geometry. The panel is a card hanging from the top of the screen:
@@ -41,6 +42,14 @@ constexpr int16_t kSliderRowHeight = 56;  // the pill itself (finger-sized)
 constexpr int16_t kTileHeight = 84;
 constexpr int16_t kTileGap = 16;
 constexpr int kTileCols = 2;
+constexpr int16_t kCloseHeight = 40;
+
+uint8_t tileColumns(const GfxRenderer& renderer) {
+  return BoardConfig::isPicco() && renderer.getScreenWidth() > renderer.getScreenHeight() ? 4 : kTileCols;
+}
+
+int16_t tileHeight(const GfxRenderer& renderer) { return tileColumns(renderer) == 4 ? 60 : kTileHeight; }
+
 // One percent per press, on the -/+ buttons and on the physical Left/Right keys
 // alike (both repeat while held), so a level can be set exactly.
 constexpr int BRIGHTNESS_STEP = 1;
@@ -66,9 +75,8 @@ int visibleTiles(const MappedInputManager& input, int* out) {
   };
   int count = 0;
   for (int i = 0; i < static_cast<int>(std::size(flags)); ++i) {
-    const bool switchOwned = (i == 0 && slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_NIGHT_MODE)) ||
-                             (i == 3 && slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_TOUCH_CONTROLS));
-    if (!switchOwned && SETTINGS.*(flags[i])) out[count++] = i;
+    const bool switchOwned = i == 0 && slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_NIGHT_MODE);
+    if (!switchOwned && !(i == 3 && BoardConfig::isPicco()) && SETTINGS.*(flags[i])) out[count++] = i;
   }
   if (bleturner::status().compiledIn) out[count++] = std::size(flags);
   return count;
@@ -295,6 +303,10 @@ void FrontlightPanelActivity::loop() {
   const auto touch = routeTouch(mappedInput, false, /*routeHeld=*/true);
   if (touch.routed) {
     if (app.invalidated()) requestUpdate();
+    if (touch.event.action == ACTION_CLOSE) {
+      close();
+      return;
+    }
     if (touch) {
       if (touch.event.dragPermille >= 0) draggingSlider = true;
       return;
@@ -361,10 +373,11 @@ int FrontlightPanelActivity::computePanelBottom() const {
   // -- the sheet is exactly the frontlight controls).
   int ids[kTileCount];
   const int tileCount = visibleTiles(mappedInput, ids);
-  y += fui::tileGridHeight(static_cast<uint16_t>(tileCount), kTileCols, kTileHeight, kTileGap);
-  // The sheet's grabber band: content margin + grabber + air to the edge.
-  // buildPanelScreen() feeds the same theme spacings into SheetProps.
-  y += 2 * (tokens.spaceLg + tokens.spaceMd) + kGrabberHeight;
+  y += fui::tileGridHeight(static_cast<uint16_t>(tileCount), tileColumns(renderer), tileHeight(renderer), kTileGap);
+  // Allow room for the close button and the bottom gutter on Picco.
+  // Other boards reserve the grabber band.
+  y += BoardConfig::isPicco() ? kCloseHeight + tokens.spaceSm + tokens.spaceLg
+                              : 2 * (tokens.spaceLg + tokens.spaceMd) + kGrabberHeight;
   return y;
 }
 
@@ -419,6 +432,12 @@ void FrontlightPanelActivity::buildPanelScreen(UiScreen& screen) {
   // Keep equal padding above and below the grabber.
   sheetProps.grabberMargin = static_cast<int16_t>(theme.spaceLg + theme.spaceMd);
   sheetProps.grabberInset = sheetProps.grabberMargin;
+  if (BoardConfig::isPicco()) {
+    sheetProps.grabberHeight = 0;
+    sheetProps.grabberMargin = 0;
+    // Reserve the bottom gutter even when the grabber is hidden.
+    sheetProps.grabberInset = theme.spaceLg;
+  }
   screen.sheet(sheetProps, static_cast<int16_t>(panelBottom));
   screen.insetContent(fui::Insets{0, kPanelSideMargin, 0, kPanelSideMargin});
 
@@ -434,6 +453,15 @@ void FrontlightPanelActivity::buildPanelScreen(UiScreen& screen) {
     UITheme::getInstance().getTheme().BaseTheme::drawHeader(
         renderer, Rect{0, metrics.topPadding, renderer.getScreenWidth(), metrics.homeTopPadding - metrics.topPadding},
         nullptr);
+  }
+
+  if (BoardConfig::isPicco()) {
+    fui::ButtonProps props;
+    props.action = ACTION_CLOSE;
+    props.inputMask = fui::InputTouch;
+    props.label = tr(STR_ACTION_BACK);
+    props.text = theme.bodyText;
+    fui::button(screen.frame(), screen.takeTop(kCloseHeight, theme.spaceSm), props);
   }
 
   if (Frontlight.present()) {
@@ -479,7 +507,8 @@ void FrontlightPanelActivity::buildPanelScreen(UiScreen& screen) {
     gridProps.items = gridItems;
     gridProps.count = static_cast<uint16_t>(tileCount);
     gridProps.action = ACTION_TILE;
-    gridProps.tileHeight = kTileHeight;
+    gridProps.columns = tileColumns(renderer);
+    gridProps.tileHeight = tileHeight(renderer);
     gridProps.gap = kTileGap;
     gridProps.iconOnRight = true;
     screen.tileGrid(gridProps);

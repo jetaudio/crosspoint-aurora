@@ -10,6 +10,7 @@
 #include <HalDisplay.h>
 #include <HalFrontlight.h>
 #include <HalGPIO.h>
+#include <HalPowerManager.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <PowerManager.h>
@@ -23,6 +24,7 @@
 #include <cstring>
 
 #include "CrossPointSettings.h"
+#include "PowerTrace.h"
 
 namespace {
 
@@ -31,7 +33,7 @@ constexpr const char* LOG_OLD_PATH = "/.crosspoint/battery-old.csv";
 constexpr const char* CSV_HEADER =
     "uptime_s,rtc,event,remcap_mah,fcc_mah,mv,current_ma,soc,chrg_stat,pg,"
     "cpu_mhz,fl_on,fl_pct,fl_on_ms,wifi_on_ms,hi_clock_ms,lsleep_ms,refreshes,page_turns,rows,"
-    "free_heap,dsleep_ms,stall_ms,stalls,park,rst,wake\n";
+    "free_heap,dsleep_ms,stall_ms,stalls,park,rst,wake,prev\n";
 constexpr unsigned long SAMPLE_INTERVAL_MS = 60UL * 1000UL;
 constexpr unsigned long ROW_INTERVAL_MS = 5UL * 60UL * 1000UL;
 
@@ -306,7 +308,7 @@ bool schemaChecked() {
   // reintroduce it.
   char stored[sizeof("uptime_s,rtc,event,remcap_mah,fcc_mah,mv,current_ma,soc,chrg_stat,pg,"
                      "cpu_mhz,fl_on,fl_pct,fl_on_ms,wifi_on_ms,hi_clock_ms,lsleep_ms,refreshes,page_turns,rows,"
-                     "free_heap,dsleep_ms,stall_ms,stalls,park,rst,wake\n") +
+                     "free_heap,dsleep_ms,stall_ms,stalls,park,rst,wake,prev\n") +
               32] = {};
   const int got = file.read(stored, sizeof(stored) - 1);
   file.close();
@@ -323,6 +325,10 @@ void writeRow(const char* event) {
   readGauge16(0x08, mv);
   readGauge16(0x0C, rawCurrent);
   readGauge16(0x2C, soc);
+#if FREEINK_DEVICE_PICCO
+  // No fuel gauge here: the pack voltage comes from the ADC divider.
+  mv = powerManager.getBatteryMillivolts();
+#endif
   uint8_t chargerStatus = 0;
   const bool chargerOk = readCharger8(0x0B, chargerStatus);
 
@@ -365,6 +371,10 @@ void writeRow(const char* event) {
   // rst=11 (USB) is an esptool reflash. "It showed the sleep screen and then
   // restarted itself" could have been any of them.
   //
+  // prev is where the previous session ended (PowerTrace::Stage, kept in flash):
+  // beside rst=1 it says whether a power cut came while running (1), in the sleep
+  // teardown (10-13), asleep (14) or part-way through a wake boot (20-25).
+  //
   // What the last sleep actually did, which is the one thing no row can observe
   // while it happens: the card is unmounted and the console is down by then, so
   // the sleep path leaves its findings in RTC_NOINIT and the next BOOT row is
@@ -381,7 +391,7 @@ void writeRow(const char* event) {
   char line[288];
   const int n = snprintf(
       line, sizeof(line),
-      "%lu,%s,%s,%u,%u,%u,%d,%u,%d,%d,%u,%d,%u,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%u,%lu,%lu,%lu,%d,%d,%d\n",
+      "%lu,%s,%s,%u,%u,%u,%d,%u,%d,%d,%u,%d,%u,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%u,%lu,%lu,%lu,%d,%d,%d,%u\n",
       millis() / 1000UL, rtcBuf, event, remCap, fcc, mv, static_cast<int>(static_cast<int16_t>(rawCurrent)), soc,
       chargerOk ? ((chargerStatus >> 3) & 0x03) : -1, chargerOk ? ((chargerStatus & 0x04) ? 1 : 0) : -1,
       getCpuFrequencyMhz(), Frontlight.isOn() ? 1 : 0, Frontlight.brightness(),
@@ -390,7 +400,8 @@ void writeRow(const char* event) {
       static_cast<unsigned long>(logRefreshCount), static_cast<unsigned long>(logPageTurns),
       static_cast<unsigned long>(logRowCount), ESP.getFreeHeap(), static_cast<unsigned long>(logDeepSleepMs),
       static_cast<unsigned long>(sleepReport.releaseWaitTotalMs), static_cast<unsigned long>(sleepReport.timeouts),
-      parkState, static_cast<int>(esp_reset_reason()), static_cast<int>(esp_sleep_get_wakeup_cause()));
+      parkState, static_cast<int>(esp_reset_reason()), static_cast<int>(esp_sleep_get_wakeup_cause()),
+      static_cast<unsigned>(PowerTrace::previous()));
   if (n > 0) {
     file.print(line);
     file.flush();

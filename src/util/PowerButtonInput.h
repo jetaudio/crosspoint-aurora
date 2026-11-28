@@ -11,9 +11,10 @@ class PowerButtonInput {
     shortRelease = sleepRequested = consumedRelease = false;
   }
 
-  void update(bool held, bool released, uint32_t heldMs, uint16_t sleepThresholdMs) {
+  void update(bool held, bool released, uint32_t heldMs, uint16_t sleepThresholdMs,
+              uint16_t shortReleaseThresholdMs = LONG_PRESS_MS) {
     shortRelease = sleepRequested = consumedRelease = false;
-    if (state == State::Normal && (held || released) && heldMs > LONG_PRESS_MS) state = State::LongOnly;
+    if (state == State::Normal && (held || released) && heldMs > shortReleaseThresholdMs) state = State::LongOnly;
     sleepRequested = (held || released) && state != State::Suppressed && heldMs > sleepThresholdMs;
     if (released || !held) {
       shortRelease = released && state == State::Normal;

@@ -7,6 +7,7 @@
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
+#include <Utf8.h>
 
 #include <algorithm>
 #include <string>
@@ -29,7 +30,8 @@ CssTextAlign toCssAlign(uint8_t align) {
 }
 
 // Lay the sample text out through the reader engine into layout.lines
-void relayout(PreviewLayout& layout, const GfxRenderer& renderer, int fontId, int textWidth) {
+void relayout(PreviewLayout& layout, const GfxRenderer& renderer, int fontId, int textWidth,
+              const bool chapterOpening) {
   layout.lines.clear();
 
   BlockStyle style;
@@ -54,16 +56,45 @@ void relayout(PreviewLayout& layout, const GfxRenderer& renderer, int fontId, in
     }
   }
 
+  // The chapter-opening cap, sized the way ChapterHtmlSlimParser sizes it: the
+  // dedicated face at native size (scale 1), else the body glyph enlarged by an
+  // integer factor that spans the configured number of lines.
+  DropCapSpec cap;
+  const DropCapSpec* capPtr = nullptr;
+  if (chapterOpening) {
+    const auto* first = reinterpret_cast<const unsigned char*>(text);
+    const uint32_t letter = utf8NextCodepoint(&first);
+    const int capFontId = renderer.getDropCapFontId();
+    int gw = 0, gh = 0, gtop = 0, gadv = 0;
+    const bool useFace = capFontId != 0 && letter != 0 &&
+                         renderer.getGlyphBox(capFontId, letter, EpdFontFamily::REGULAR, gw, gh, gtop, gadv) &&
+                         gh > 0 && gadv > 0;
+    if (letter != 0 && (useFace || (renderer.getGlyphBox(fontId, letter, EpdFontFamily::REGULAR, gw, gh, gtop, gadv) &&
+                                    gh > 0 && gadv > 0))) {
+      const uint8_t lines = SETTINGS.getDropCapLines();
+      const int lineHeight = std::max(1, renderer.getLineHeight(fontId, SETTINGS.getReaderLineCompression()));
+      const int scale = useFace ? 1 : std::clamp((lines * lineHeight + gh / 2) / gh, 2, 4);
+      utf8AppendCodepoint(letter, cap.text);
+      cap.style = EpdFontFamily::REGULAR;
+      cap.scale = static_cast<uint8_t>(scale);
+      cap.lineSpan = lines;
+      cap.insetWidth =
+          static_cast<uint16_t>(gadv * scale + renderer.getSpaceWidth(fontId, EpdFontFamily::REGULAR));
+      capPtr = &cap;
+    }
+  }
+
   parsed.layoutAndExtractLines(
       renderer, fontId, static_cast<uint16_t>(textWidth),
       [&layout](std::unique_ptr<TextBlock> line, uint32_t) { layout.lines.push_back(std::move(line)); }, true,
-      SETTINGS.getCharacterSpacing(), SETTINGS.wordSpacing);
+      SETTINGS.getCharacterSpacing(), SETTINGS.wordSpacing, SIZE_MAX, nullptr, capPtr,
+      chapterOpening && SETTINGS.smallCapsFirstLine != 0);
 }
 
 }  // namespace
 
 void renderPreview(const GfxRenderer& renderer, PreviewLayout& layout, int previewPadding, int labelGap, Rect bounds,
-                   const char* caption) {
+                   const char* caption, const bool chapterOpening) {
   const int top = bounds.y;
   const int height = bounds.height;
   const int left = bounds.x + previewPadding;
@@ -107,19 +138,24 @@ void renderPreview(const GfxRenderer& renderer, PreviewLayout& layout, int previ
                        .characterSpacing = SETTINGS.getCharacterSpacing(),
                        .wordSpacingPercent = SETTINGS.wordSpacing,
                        .focusReading = SETTINGS.focusReadingEnabled != 0,
-                       .hyphenation = SETTINGS.hyphenationEnabled != 0};
+                       .hyphenation = SETTINGS.hyphenationEnabled != 0,
+                       .dropCap = chapterOpening,
+                       .dropCapFontId = chapterOpening ? renderer.getDropCapFontId() : 0,
+                       .dropCapLines = chapterOpening ? SETTINGS.getDropCapLines() : uint8_t{0},
+                       .smallCaps = chapterOpening && SETTINGS.smallCapsFirstLine != 0};
   if (key != layout.key) {
     if (auto* fcm = renderer.getFontCacheManager()) {
       fcm->prewarmCache(fontId, I18N.get(StrId::STR_FONT_PREVIEW_TEXT), SETTINGS.focusReadingEnabled ? 0x03 : 0x01);
     }
-    relayout(layout, renderer, fontId, textWidth);
+    relayout(layout, renderer, fontId, textWidth, chapterOpening);
     layout.key = key;
   }
 
-  // Draw the sample twice so the paragraph gap is visible
+  // Draw the sample twice so the paragraph gap is visible. A chapter opening is
+  // drawn once: its cap belongs to the first paragraph only.
   int y = top + previewPadding;
   const int textBottomLimit = top + height - labelReserved;
-  for (int paragraph = 0; paragraph < 2; paragraph++) {
+  for (int paragraph = 0; paragraph < (chapterOpening ? 1 : 2); paragraph++) {
     for (const auto& line : layout.lines) {
       if (y + lineH > textBottomLimit) return;
       line->render(renderer, fontId, textLeft, y);

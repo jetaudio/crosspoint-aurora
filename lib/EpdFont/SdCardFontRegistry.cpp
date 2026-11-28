@@ -12,66 +12,20 @@
 #include <cstdlib>
 #include <cstring>
 
-// One file entry per installed size is resident from boot; keep it to the
-// name pointer plus two bytes.
+// One entry per style file is resident from boot; keep it to the name pointer
+// plus the style role.
 static_assert(sizeof(SdCardFontFileInfo) == 2 * sizeof(void*), "SdCardFontFileInfo grew");
 
 // --- SdCardFontFamilyInfo helpers ---
 
-const SdCardFontFileInfo* SdCardFontFamilyInfo::findFile(uint8_t size, uint8_t style) const {
+const SdCardFontFileInfo* SdCardFontFamilyInfo::findFile(const uint8_t style) const {
   for (const auto& f : files) {
-    if (f.pointSize == size && f.style == style) return &f;
+    if (f.style == style) return &f;
   }
   return nullptr;
 }
 
-const SdCardFontFileInfo* SdCardFontFamilyInfo::findNearestSize(const uint8_t pointSize, const uint8_t style) const {
-  // The reader stores an actual point size, so an exact match is the norm and
-  // falls out of the delta search below (delta 0). The search only matters when
-  // the size was carried over from a family that ships different sizes; the
-  // caller then persists the snapped size (SdCardFontSystem::ensureLoaded).
-  const SdCardFontFileInfo* best = nullptr;
-  uint8_t bestDelta = 255;
-  for (const auto& f : files) {
-    if (f.style != style) continue;
-    const uint8_t delta = f.pointSize > pointSize ? f.pointSize - pointSize : pointSize - f.pointSize;
-    // Ties resolve to the smaller size, matching snapToNearestPointSize().
-    if (!best || delta < bestDelta || (delta == bestDelta && f.pointSize < best->pointSize)) {
-      best = &f;
-      bestDelta = delta;
-    }
-  }
-  return best;
-}
-
-bool SdCardFontFamilyInfo::hasSize(uint8_t size) const {
-  for (const auto& f : files) {
-    if (f.pointSize == size) return true;
-  }
-  return false;
-}
-
-std::vector<uint8_t> SdCardFontFamilyInfo::availableSizes() const {
-  std::vector<uint8_t> sizes;
-  for (const auto& f : files) {
-    bool found = false;
-    for (uint8_t s : sizes) {
-      if (s == f.pointSize) {
-        found = true;
-        break;
-      }
-    }
-    if (!found) sizes.push_back(f.pointSize);
-  }
-  std::sort(sizes.begin(), sizes.end());
-  return sizes;
-}
-
 namespace {
-// "_<size>.cpfont": the part of a canonical v4 filename after the family name.
-void cpfontTail(const uint8_t size, char* out, const size_t outSize) { snprintf(out, outSize, "_%u.cpfont", size); }
-constexpr size_t CPFONT_TAIL_SIZE = sizeof("_255.cpfont");
-
 // Heap copy of a filename for SdCardFontFileInfo::name; null when out of memory.
 std::unique_ptr<char[]> copyFileName(const char* filename) {
   const size_t bytes = strlen(filename) + 1;
@@ -95,63 +49,13 @@ bool pathFits(const SdCardFontFamilyInfo& family, const SdCardFontFileInfo& file
 
 bool SdCardFontFamilyInfo::filePath(const SdCardFontFileInfo& file, char* out, const size_t outSize) const {
   if (!root) return false;
-  int n;
-  if (!file.name) {
-    char tail[CPFONT_TAIL_SIZE];
-    cpfontTail(file.pointSize, tail, sizeof(tail));
-    n = snprintf(out, outSize, "%s/%s/%s%s", root, name.c_str(), name.c_str(), tail);
-  } else if (loose) {
-    n = snprintf(out, outSize, "%s/%s", root, file.name.get());
-  } else {
-    n = snprintf(out, outSize, "%s/%s/%s", root, name.c_str(), file.name.get());
-  }
+  if (!file.name) return false;
+  const int n = loose ? snprintf(out, outSize, "%s/%s", root, file.name.get())
+                      : snprintf(out, outSize, "%s/%s/%s", root, name.c_str(), file.name.get());
   return n > 0 && static_cast<size_t>(n) < outSize;
 }
 
 // --- SdCardFontRegistry ---
-
-bool SdCardFontRegistry::parseFilename(const char* filename, uint8_t& size, uint8_t& style) {
-  // V4 naming: <name>_<size>.cpfont (e.g. Bookerly-SD_14.cpfont)
-  // Use an ends-with check rather than strstr() so that in-progress downloads
-  // like "Foo_14.cpfont.tmp" or backups like "Foo_14.cpfont~" aren't accepted.
-  static constexpr char kExt[] = ".cpfont";
-  static constexpr size_t kExtLen = sizeof(kExt) - 1;
-  const size_t nameLen = strlen(filename);
-  if (nameLen <= kExtLen) return false;
-  if (strcmp(filename + nameLen - kExtLen, kExt) != 0) return false;
-  const char* ext = filename + nameLen - kExtLen;
-
-  size_t baseLen = ext - filename;
-  if (baseLen == 0 || baseLen > 127) return false;
-
-  char base[128];
-  memcpy(base, filename, baseLen);
-  base[baseLen] = '\0';
-
-  char* lastUnderscore = strrchr(base, '_');
-  if (!lastUnderscore || lastUnderscore == base) return false;
-
-  const char* sizeStr = lastUnderscore + 1;
-  char* endPtr;
-  long sizeVal = strtol(sizeStr, &endPtr, 10);
-  if (endPtr == sizeStr || *endPtr != '\0' || sizeVal < 1 || sizeVal > 255) return false;
-  size = static_cast<uint8_t>(sizeVal);
-  // V4 .cpfont files bundle every style (regular/bold/italic/bold-italic) into
-  // one file, so style is always 0 at the registry level. The per-style
-  // bitstream is selected later by SdCardFont::getEpdFont(style). The `style`
-  // field in SdCardFontFileInfo is reserved for future formats that split
-  // styles across files; scanDirectory() defends against accidental
-  // (pointSize, style) collisions in that scenario.
-  style = 0;
-  return true;
-}
-
-bool SdCardFontRegistry::isCanonicalCpfontName(const char* filename, const std::string& family, const uint8_t size) {
-  if (strncmp(filename, family.c_str(), family.size()) != 0) return false;
-  char tail[CPFONT_TAIL_SIZE];
-  cpfontTail(size, tail, sizeof(tail));
-  return strcmp(filename + family.size(), tail) == 0;
-}
 
 #if CROSSPOINT_VECTOR_FONTS
 
@@ -217,14 +121,18 @@ void SdCardFontRegistry::refineVectorStyles(const char* dirPath, std::vector<SdC
     Candidate c{i, static_cast<uint16_t>((files[i].style & 1) ? 700 : 400), (files[i].style & 2) != 0};
     snprintf(path, sizeof(path), "%s/%s", dirPath, files[i].name.get());
     HalFile f = Storage.open(path);
-    if (f && !f.isDirectory()) {
-      FtFont::FaceInfo face;
-      if (FtFont::inspectStream(&halFileRead, &f, static_cast<unsigned long>(f.size()), face) ==
-          FtFont::InspectResult::Ok) {
-        c.weight = face.weight;
-        c.italic = face.italic;
-      }
+    FtFont::FaceInfo face;
+    const bool inspected =
+        f && !f.isDirectory() && FtFont::inspectStream(&halFileRead, &f, f.size(), face) == FtFont::InspectResult::Ok;
+    if (inspected) {
+      c.weight = face.weight;
+      c.italic = face.italic;
     }
+#if FREEINK_DEVICE_PICCO
+    else {
+      continue;
+    }
+#endif
     cands.push_back(c);
   }
 
@@ -256,7 +164,10 @@ void SdCardFontRegistry::refineVectorStyles(const char* dirPath, std::vector<SdC
     // (TtfEpdFont needs a regular source; it derives the rest).
     regular = pick(true, 400, nullptr);
     if (regular) LOG_DBG("SDREG", "No upright face in %s — promoting %s", dirPath, files[regular->index].name.get());
-    if (!regular) return;  // no usable files at all
+    if (!regular) {
+      files.clear();
+      return;
+    }
   }
   // Bold must be a genuinely heavier face than the regular pick; otherwise the
   // synthesizer derives it (a same-or-lighter file would render identically).
@@ -271,7 +182,7 @@ void SdCardFontRegistry::refineVectorStyles(const char* dirPath, std::vector<SdC
   selected.reserve(4);
   // Each candidate is picked for at most one role (the exclusions above), so
   // its entry can be moved out of `files`. A second pick of the same index
-  // would leave a null name that filePath() reads as a canonical .cpfont.
+  // would leave a null name that filePath() rejects.
   const auto add = [&](const Candidate* c, const uint8_t role) {
     if (!c) return;
     SdCardFontFileInfo info = std::move(files[c->index]);
@@ -295,11 +206,7 @@ void SdCardFontRegistry::scanDirectory(const char* dirPath, SdCardFontFamilyInfo
   HalFile dir = Storage.open(dirPath);
   if (!dir || !dir.isDirectory()) return;
 
-  // Collect .cpfont and vector (.ttf/.otf/.ttc) candidates separately in one
-  // pass (the dir handle is forward-only), then commit whichever kind the folder
-  // holds. .cpfont wins if a folder somehow contains both, since a pre-rasterized
-  // bitmap family is the more specific artifact.
-  std::vector<SdCardFontFileInfo> cpfontFiles;
+  // Collect the folder's vector (.ttf/.otf/.ttc) files, then keep one per style role.
   std::vector<SdCardFontFileInfo> vectorFiles;
 
   char nameBuffer[128];
@@ -317,36 +224,6 @@ void SdCardFontRegistry::scanDirectory(const char* dirPath, SdCardFontFamilyInfo
     // Skip macOS resource fork files (._*) and other hidden files
     if (nameBuffer[0] == '.' || nameBuffer[0] == '_') continue;
 
-    uint8_t size, style;
-    if (parseFilename(nameBuffer, size, style)) {
-      // .cpfont: reject duplicate (pointSize, style) — style is always 0 in v4,
-      // so two files at the same size would silently shadow each other.
-      bool duplicate = false;
-      for (const auto& existing : cpfontFiles) {
-        if (existing.pointSize == size && existing.style == style) {
-          duplicate = true;
-          break;
-        }
-      }
-      if (duplicate) {
-        LOG_ERR("SDREG", "Duplicate font %s in %s — skipping", nameBuffer, dirPath);
-        continue;
-      }
-      SdCardFontFileInfo info;
-      if (!isCanonicalCpfontName(nameBuffer, family.name, size)) {
-        info.name = copyFileName(nameBuffer);
-        if (!info.name) continue;
-      }
-      info.pointSize = size;
-      info.style = style;
-      if (!pathFits(family, info)) {
-        LOG_ERR("SDREG", "Path too long for %s in %s — skipping", nameBuffer, dirPath);
-        continue;
-      }
-      cpfontFiles.push_back(std::move(info));
-      continue;
-    }
-
 #if CROSSPOINT_VECTOR_FONTS
     size_t baseLen = 0;
     if (parseVectorFontName(nameBuffer, baseLen)) {
@@ -356,25 +233,23 @@ void SdCardFontRegistry::scanDirectory(const char* dirPath, SdCardFontFamilyInfo
       SdCardFontFileInfo info;
       info.name = copyFileName(nameBuffer);
       if (!info.name) continue;
-      info.pointSize = 0;  // size-free
       info.style = parseVectorStyle(nameBuffer, baseLen);
       if (!pathFits(family, info)) {
         LOG_ERR("SDREG", "Path too long for %s in %s — skipping", nameBuffer, dirPath);
         continue;
       }
+#if FREEINK_DEVICE_PICCO
+      // Bound the input candidates before inspecting and retaining four roles.
+      if (vectorFiles.size() >= 32) continue;
+#endif
       vectorFiles.push_back(std::move(info));
     }
 #endif
   }
 
-  if (!cpfontFiles.empty()) {
-    family.vector = false;
-    family.files = std::move(cpfontFiles);
-  }
 #if CROSSPOINT_VECTOR_FONTS
-  else if (!vectorFiles.empty()) {
+  if (!vectorFiles.empty()) {
     refineVectorStyles(dirPath, vectorFiles);
-    family.vector = true;
     family.files = std::move(vectorFiles);
   }
 #endif
@@ -396,6 +271,9 @@ void SdCardFontRegistry::scanRoot(const char* rootPath, std::vector<SdCardFontFa
 
   char nameBuffer[128];
   while (true) {
+#if FREEINK_DEVICE_PICCO
+    if (out.size() >= MAX_SD_FAMILIES) break;
+#endif
     HalFile entry = root.openNextFile();
     if (!entry) break;
     if (entry.isDirectory()) {
@@ -449,18 +327,20 @@ void SdCardFontRegistry::scanRoot(const char* rootPath, std::vector<SdCardFontFa
       SdCardFontFamilyInfo family;
       family.name = famName;
       family.root = rootPath;
-      family.vector = true;
       family.loose = true;
       SdCardFontFileInfo info;
       info.name = copyFileName(nameBuffer);
       if (!info.name) continue;
-      info.pointSize = 0;  // size-free
       info.style = 0;
       if (!pathFits(family, info)) {
         LOG_ERR("SDREG", "Path too long for %s in %s — skipping", nameBuffer, rootPath);
         continue;
       }
       family.files.push_back(std::move(info));
+#if FREEINK_DEVICE_PICCO
+      refineVectorStyles(rootPath, family.files);
+      if (family.files.empty()) continue;
+#endif
       out.push_back(std::move(family));
       LOG_DBG("SDREG", "Found vector font: %s in %s", famName.c_str(), rootPath);
 #endif  // CROSSPOINT_VECTOR_FONTS — loose .ttf/.otf files are ignored without the engine
@@ -473,7 +353,7 @@ bool SdCardFontRegistry::discoverRoots(const char* hiddenRoot, const char* visib
 
   // Hidden root is scanned first so it wins on name collisions, matching the
   // sleep-folder pattern (/.sleep preferred over /sleep).
-  scanRoot(hiddenRoot, families_);
+  if (hiddenRoot) scanRoot(hiddenRoot, families_);
   scanRoot(visibleRoot, families_);
 
   // Sort families alphabetically
@@ -486,14 +366,12 @@ bool SdCardFontRegistry::discoverRoots(const char* hiddenRoot, const char* visib
   }
   shrinkToFit(families_);  // the list is read-only until the next scan
 
-  LOG_DBG("SDREG", "Discovery complete: %d families (%s, %s)", static_cast<int>(families_.size()), hiddenRoot,
-          visibleRoot);
+  LOG_DBG("SDREG", "Discovery complete: %d families (%s, %s)", static_cast<int>(families_.size()),
+          hiddenRoot ? hiddenRoot : "", visibleRoot);
   return !families_.empty();
 }
 
 bool SdCardFontRegistry::discover() { return discoverRoots(FONTS_DIR_HIDDEN, FONTS_DIR_VISIBLE); }
-
-bool SdCardFontRegistry::discoverDropCaps() { return discoverRoots(DROPCAP_DIR_HIDDEN, DROPCAP_DIR_VISIBLE); }
 
 const char* SdCardFontRegistry::findFamilyRoot(const char* familyName) {
   if (!familyName || !*familyName) return nullptr;
@@ -506,6 +384,9 @@ const char* SdCardFontRegistry::findFamilyRoot(const char* familyName) {
 }
 
 const char* SdCardFontRegistry::defaultWriteRoot() {
+#if FREEINK_DEVICE_PICCO
+  return FONTS_DIR_VISIBLE;
+#else
   // If exactly one of the roots already exists, keep using it. Otherwise
   // (neither exists, or both exist) prefer the hidden root for new installs.
   bool hiddenExists = Storage.exists(FONTS_DIR_HIDDEN);
@@ -513,6 +394,7 @@ const char* SdCardFontRegistry::defaultWriteRoot() {
   if (hiddenExists) return FONTS_DIR_HIDDEN;
   if (visibleExists) return FONTS_DIR_VISIBLE;
   return FONTS_DIR_HIDDEN;
+#endif
 }
 
 const SdCardFontFamilyInfo* SdCardFontRegistry::findFamily(const std::string& name) const {

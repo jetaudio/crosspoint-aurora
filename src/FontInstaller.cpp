@@ -30,7 +30,7 @@ bool FontInstaller::isValidFamilyName(const char* name) {
 // Shared filename validation: rejects path separators / traversal, requires
 // the given extension (case-insensitive), and restricts the basename to
 // alphanumeric + hyphen + underscore. No additional dots — keeps stray
-// "Foo.cpfont.tmp"-style names out. Anything that could escape the family
+// "Foo.ttf.tmp"-style names out. Anything that could escape the family
 // directory or refer to a different one is a hard reject.
 static bool isValidFontFilenameWithExt(const char* name, const char* ext) {
   if (name == nullptr || name[0] == '\0') return false;
@@ -53,8 +53,6 @@ static bool isValidFontFilenameWithExt(const char* name, const char* ext) {
   }
   return true;
 }
-
-bool FontInstaller::isValidCpfontFilename(const char* name) { return isValidFontFilenameWithExt(name, ".cpfont"); }
 
 bool FontInstaller::isValidVectorFontFilename(const char* name) {
   return isValidFontFilenameWithExt(name, ".ttf") || isValidFontFilenameWithExt(name, ".otf");
@@ -82,30 +80,6 @@ bool FontInstaller::ensureFamilyDir(const char* familyName) {
       return false;
     }
   }
-  return true;
-}
-
-bool FontInstaller::validateCpfontFile(const char* path) {
-  HalFile file;
-  if (!Storage.openFileForRead("FONT", path, file)) {
-    LOG_ERR("FONT", "Cannot open for validation: %s", path);
-    return false;
-  }
-
-  uint8_t magic[CPFONT_MAGIC_LEN];
-  size_t bytesRead = file.read(magic, CPFONT_MAGIC_LEN);
-  file.close();
-
-  if (bytesRead < CPFONT_MAGIC_LEN) {
-    LOG_ERR("FONT", "File too small: %s (%zu bytes)", path, bytesRead);
-    return false;
-  }
-
-  if (memcmp(magic, "CPFONT\0\0", CPFONT_MAGIC_LEN) != 0) {
-    LOG_ERR("FONT", "Bad magic in: %s", path);
-    return false;
-  }
-
   return true;
 }
 

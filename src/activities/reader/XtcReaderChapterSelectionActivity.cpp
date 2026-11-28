@@ -7,6 +7,8 @@
 #include <vector>
 
 #include "MappedInputManager.h"
+#include "activities/ActivityManager.h"
+#include "activities/util/FrontlightPanelActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 
@@ -31,17 +33,13 @@ int XtcReaderChapterSelectionActivity::findChapterIndexForPage(const uint32_t pa
 }
 
 void XtcReaderChapterSelectionActivity::onEnter() {
+  if (xtc) buildRowItems();
   UiListActivity::onEnter();
-
-  if (!xtc) {
-    return;
-  }
-
-  buildRowItems();
+  if (!xtc) return;
 
   // Open on the current chapter, which may sit past the first page; the first
   // screen build pulls the viewport to it (ListNav follow-on-build).
-  nav.selected = findChapterIndexForPage(currentPage);
+  nav.selected = BoardConfig::isPicco() ? 0 : findChapterIndexForPage(currentPage);
 }
 
 // Derives rowItems from the xtc's chapters. Called once from onEnter() since
@@ -49,7 +47,15 @@ void XtcReaderChapterSelectionActivity::onEnter() {
 void XtcReaderChapterSelectionActivity::buildRowItems() {
   const auto& chapters = xtc->getChapters();
   rowItems.clear();
-  rowItems.reserve(chapters.size());
+  rowItems.reserve(chapters.size() + (BoardConfig::isPicco() ? 2 : 0));
+  if (BoardConfig::isPicco()) {
+    for (const auto label : {StrId::STR_GO_HOME_BUTTON, StrId::STR_CONTROL_CENTER}) {
+      fui::ListItem item;
+      item.label = I18N.get(label);
+      item.actionValue = static_cast<int16_t>(rowItems.size());
+      rowItems.push_back(item);
+    }
+  }
   for (const auto& chapter : chapters) {
     fui::ListItem item;
     item.label = chapter.name.empty() ? tr(STR_UNNAMED) : chapter.name.c_str();
@@ -62,16 +68,33 @@ void XtcReaderChapterSelectionActivity::activateIndex(const int index) {
   // The activated row leaves this screen (finish); a lingering flash would
   // gray an unrelated element on the next render.
   app.clearTapFlash();
+  if (index < 0 || index >= listCount()) return;
+  nav.selected = index;
+  int chapterIndex = index;
+  if (BoardConfig::isPicco()) {
+    if (index == 0) {
+      activityManager.goHome();
+      return;
+    }
+    if (index == 1) {
+      activityManager.pushActivity(std::make_unique<FrontlightPanelActivity>(renderer, mappedInput));
+      return;
+    }
+    chapterIndex -= 2;
+  }
   const auto& chapters = xtc->getChapters();
-  if (!chapters.empty() && index >= 0 && index < static_cast<int>(chapters.size())) {
-    nav.selected = index;
-    setResult(PageResult{chapters[index].startPage});
+  if (chapterIndex < static_cast<int>(chapters.size())) {
+    setResult(PageResult{chapters[chapterIndex].startPage});
     finish();
   }
 }
 
 bool XtcReaderChapterSelectionActivity::handleButtons() {
   if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+    if (BoardConfig::isPicco()) {
+      onGoHome();
+      return true;
+    }
     ActivityResult result;
     result.isCancelled = true;
     setResult(std::move(result));

@@ -2,7 +2,6 @@
 
 #include <FontDecompressor.h>
 #include <Logging.h>
-#include <SdCardFont.h>
 #include <TtfEpdFont.h>
 #include <Utf8.h>
 
@@ -10,17 +9,13 @@
 #include <cstring>
 
 FontCacheManager::FontCacheManager(const std::map<int, EpdFontFamily>& fontMap,
-                                   const std::map<int, SdCardFont*>& sdCardFonts,
                                    const std::map<int, TtfEpdFont*>& ttfFonts)
-    : fontMap_(fontMap), sdCardFonts_(sdCardFonts), ttfFonts_(ttfFonts) {}
+    : fontMap_(fontMap), ttfFonts_(ttfFonts) {}
 
 void FontCacheManager::setFontDecompressor(FontDecompressor* d) { fontDecompressor_ = d; }
 
 void FontCacheManager::clearCache() {
   if (fontDecompressor_) fontDecompressor_->clearCache();
-  for (auto& [id, font] : sdCardFonts_) {
-    font->clearCache();
-  }
 #if CROSSPOINT_VECTOR_FONTS
   for (auto& [id, font] : ttfFonts_) {
     if (font) font->clearCache();
@@ -31,9 +26,6 @@ void FontCacheManager::clearCache() {
 void FontCacheManager::releaseSdFontCaches() {
   if (releaseCb_) releaseCb_(releaseCtx_);
   if (fontDecompressor_) fontDecompressor_->clearCache();
-  for (auto& [id, font] : sdCardFonts_) {
-    font->releaseResidentCaches();
-  }
 #if CROSSPOINT_VECTOR_FONTS
   for (auto& [id, font] : ttfFonts_) {
     if (font) font->releaseResidentCaches();
@@ -60,16 +52,6 @@ bool FontCacheManager::prewarmCache(int fontId, const char* utf8Text, uint8_t st
     return ok;
   }
 #endif
-
-  // SD card font prewarm path: prewarm all requested styles in one call
-  auto it = sdCardFonts_.find(fontId);
-  if (it != sdCardFonts_.end()) {
-    int missed = it->second->prewarm(utf8Text, styleMask, /*metadataOnly=*/false, /*loadKernLig=*/true, accumulate);
-    if (missed > 0) {
-      LOG_DBG("FCM", "prewarmCache(SD): %d glyph(s) not found (styleMask=0x%02X)", missed, styleMask);
-    }
-    return true;
-  }
 
   // Standard compressed font prewarm path: loop over all requested styles
   if (!fontDecompressor_ || fontMap_.count(fontId) == 0) return true;
@@ -98,18 +80,12 @@ int FontCacheManager::getIdleLookaheadPages(const int fontId) const {
 
 void FontCacheManager::resetStats() {
   if (fontDecompressor_) fontDecompressor_->resetStats();
-  for (auto& [id, font] : sdCardFonts_) {
-    font->resetStats();
-  }
 }
 
 bool FontCacheManager::isScanning() const { return scanMode_ == ScanMode::Scanning; }
 
 uint8_t FontCacheManager::resolveScanStyle(int fontId, EpdFontFamily::Style style) const {
   const uint8_t baseStyle = static_cast<uint8_t>(style) & 0x03;
-
-  const auto sdFont = sdCardFonts_.find(fontId);
-  if (sdFont != sdCardFonts_.end()) return sdFont->second->resolveStyle(baseStyle);
 
   const auto font = fontMap_.find(fontId);
   if (font == fontMap_.end()) return baseStyle;

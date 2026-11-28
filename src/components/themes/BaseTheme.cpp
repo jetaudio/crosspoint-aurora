@@ -573,11 +573,13 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
   // the FUI header's leading slot (applyHeaderStatus set the size/offset) so
   // the recorded rect matches the drawn button.
   const int16_t backBtnSize = props.leadingSize;
-  // Aurora's "‹ Parent" titles are already a tappable back target (see
-  // Activity::backHeader); a second arrow beside them would read as two buttons.
-  const bool textBackHeader = title != nullptr && std::strncmp(title, "‹", std::strlen("‹")) == 0;
-  const bool showBackButton = backButton && title != nullptr && !textBackHeader && gpio.hasTouch();
+  // Picco uses a visible button for Back even when the caller used backHeader().
+  constexpr char backPrefix[] = "‹ ";
+  const bool textBackHeader = title != nullptr && std::strncmp(title, backPrefix, sizeof(backPrefix) - 1) == 0;
+  const bool showBackButton =
+      backButton && title != nullptr && (!textBackHeader || BoardConfig::isPicco()) && gpio.hasTouch();
   if (showBackButton) {
+    if (textBackHeader) props.title = title + sizeof(backPrefix) - 1;
     props.leadingIcon = fui::bitmapFromIcon(icon_header_back_32);
     props.leadingAction = 1;  // any non-NO_ACTION id: paints the button, routing is via HeaderBackTapTarget
     HeaderBackTapTarget::set(band.x + 4, band.y + 4 + props.actionOffsetY, backBtnSize, backBtnSize);

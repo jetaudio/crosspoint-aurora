@@ -48,15 +48,15 @@
       return bytes + ' B';
     }
 
-    // PSRAM boards also accept vector (.ttf/.otf) uploads; set from /api/fonts.
+    // Only PSRAM boards accept font (.ttf/.otf) uploads; set from /api/fonts.
     let allowVector = false;
 
     function fontExtRe() {
-      return allowVector ? /\.(cpfont|ttf|otf)$/i : /\.cpfont$/i;
+      return allowVector ? /\.(ttf|otf)$/i : /^$/;
     }
 
     function supportedExts() {
-      return allowVector ? '.cpfont, .ttf or .otf' : '.cpfont';
+      return allowVector ? '.ttf or .otf' : 'none (this device cannot load fonts)';
     }
 
     async function loadFonts() {
@@ -89,9 +89,7 @@
           info.appendChild(h3);
           const meta = document.createElement('span');
           meta.className = 'family-meta';
-          // Vector families report size 0 (rendered at any size).
-          const sizes = (f.sizes || []).filter(s => s > 0);
-          const sizeText = sizes.length ? sizes.join(', ') + 'pt' : 'scalable';
+          const sizeText = 'scalable';
           const filesSizes = (f.files || []).map(fi => formatSize(fi.size)).join(' + ');
           meta.textContent = sizeText + ' · ' + filesSizes;
           info.appendChild(meta);
@@ -136,11 +134,10 @@
     }
 
     // Derive family name from a font filename: take everything before the
-    // last '-' or '_' (that separator precedes the size suffix for .cpfont,
-    // e.g. Bookerly_12.cpfont, or the style token for vector fonts, e.g.
+    // last '-' or '_' (that separator precedes the style token, e.g.
     // Bookerly-Bold.ttf).
     function familyFromFilename(name) {
-      const stem = name.replace(/\.(cpfont|ttf|otf)$/i, '');
+      const stem = name.replace(/\.(ttf|otf)$/i, '');
       const cut = Math.max(stem.lastIndexOf('-'), stem.lastIndexOf('_'));
       return cut > 0 ? stem.slice(0, cut) : stem;
     }

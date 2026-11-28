@@ -30,11 +30,12 @@
 inline SettingInfo buildFontFamilySetting(const SdCardFontRegistry* registry) {
   // The render code checks enumStringValues first, then enumValues, so with SD
   // fonts present every option (built-in first) is listed as a string.
+  const uint8_t builtinCount = CrossPointSettings::readerBuiltinFontCount();
   std::vector<std::string> allStringValues;
   if (registry && registry->getFamilyCount() > 0) {
     const auto& families = registry->getFamilies();
-    allStringValues.reserve(CrossPointSettings::BUILTIN_FONT_COUNT + families.size());
-    allStringValues.push_back(I18N.get(StrId::STR_NOTO_SANS));
+    allStringValues.reserve(builtinCount + families.size());
+    if (builtinCount) allStringValues.push_back(I18N.get(StrId::STR_NOTO_SANS));
     std::transform(families.begin(), families.end(), std::back_inserter(allStringValues),
                    [](const SdCardFontFamilyInfo& f) { return f.name; });
   }
@@ -42,7 +43,7 @@ inline SettingInfo buildFontFamilySetting(const SdCardFontRegistry* registry) {
   SettingInfo s;
   s.nameId = StrId::STR_FONT_FAMILY;
   s.type = SettingType::ENUM;
-  s.enumValues = {StrId::STR_NOTO_SANS};
+  s.enumValues = {builtinCount ? StrId::STR_NOTO_SANS : StrId::STR_NO_FONTS_AVAILABLE};
   s.enumStringValues = std::move(allStringValues);
   s.key = "fontFamily";
   s.category = StrId::STR_CAT_READER;
@@ -50,26 +51,26 @@ inline SettingInfo buildFontFamilySetting(const SdCardFontRegistry* registry) {
 
   // The lambdas read the registry instead of copying the names: it is only
   // rescanned while no list built from it is in use, so the indexes match.
-  s.valueGetter = [registry]() -> uint8_t {
+  s.valueGetter = [registry, builtinCount]() -> uint8_t {
     // If an SD card font is selected, find its index
     if (registry && SETTINGS.sdFontFamilyName[0] != '\0') {
       const auto& families = registry->getFamilies();
       for (size_t i = 0; i < families.size(); i++) {
         if (families[i].name == SETTINGS.sdFontFamilyName) {
-          return static_cast<uint8_t>(CrossPointSettings::BUILTIN_FONT_COUNT + i);
+          return static_cast<uint8_t>(builtinCount + i);
         }
       }
       // SD font name not found in registry — fall through to built-in
     }
-    return SETTINGS.fontFamily < CrossPointSettings::BUILTIN_FONT_COUNT ? SETTINGS.fontFamily : 0;
+    return SETTINGS.fontFamily < builtinCount ? SETTINGS.fontFamily : 0;
   };
 
-  s.valueSetter = [registry](uint8_t v) {
-    if (v < CrossPointSettings::BUILTIN_FONT_COUNT) {
+  s.valueSetter = [registry, builtinCount](uint8_t v) {
+    if (v < builtinCount) {
       SETTINGS.fontFamily = v;
       SETTINGS.sdFontFamilyName[0] = '\0';
     } else if (registry) {
-      const size_t sdIdx = v - CrossPointSettings::BUILTIN_FONT_COUNT;
+      const size_t sdIdx = v - builtinCount;
       const auto& families = registry->getFamilies();
       if (sdIdx < families.size()) {
         strncpy(SETTINGS.sdFontFamilyName, families[sdIdx].name.c_str(), sizeof(SETTINGS.sdFontFamilyName) - 1);
@@ -313,6 +314,7 @@ inline SettingInfo buildDropCapFontSetting(const SdCardFontRegistry* registry) {
   s.type = SettingType::ENUM;
   s.enumStringValues = std::move(labels);
   s.category = StrId::STR_CAT_READER;
+  s.inTextSettings = true;  // picked on the Text Settings screen, beside the other drop-cap rows
 
   s.valueGetter = [names]() -> uint8_t {
     if (SETTINGS.dropCapFontName[0] != '\0') {
@@ -336,16 +338,6 @@ inline SettingInfo buildDropCapFontSetting(const SdCardFontRegistry* registry) {
   };
 
   return s;
-}
-
-// Theme labels in UI_THEME order. Aurora took index 4 before upstream added the
-// cover grid, so the grid is 5 here; it is dropped on boards that cannot run it.
-inline std::vector<StrId> homeThemeValues() {
-  static constexpr StrId VALUES[] = {StrId::STR_THEME_CLASSIC,       StrId::STR_THEME_LYRA,
-                                     StrId::STR_THEME_LYRA_EXTENDED, StrId::STR_THEME_ROUNDEDRAFF,
-                                     StrId::STR_THEME_AURORA,        StrId::STR_THEME_COVER_GRID};
-  const size_t count = UITheme::supportsCoverGrid() ? std::size(VALUES) : std::size(VALUES) - 1;
-  return {VALUES, VALUES + count};
 }
 
 using SettingVisitor = void (*)(void* context, SettingInfo& info);
@@ -383,12 +375,14 @@ inline bool isHiddenOnDevice(const SettingInfo& s) {
     // Frontlit and lightless variants of a board share one binary (EEGO A4);
     // presence is the I2C probe result from Frontlight.begin(). The slide
     // switch's position owns its bound function (the light at boot too).
+    case StrId::STR_FRONTLIGHT:
+      return s.valuePtr == &CrossPointSettings::frontlightOn && slideSwitchOwnsLight();
     case StrId::STR_RESTORE_LIGHT_ON_WAKE:
       return !Frontlight.present() || slideSwitchOwnsLight();
+    case StrId::STR_TOUCH_TOGGLE:
+      return BoardConfig::isPicco();
     case StrId::STR_NIGHT_MODE:
       return slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_NIGHT_MODE);
-    case StrId::STR_TOUCH_READER_CONTROLS:
-      return slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_TOUCH_CONTROLS);
     // Tilt page turn needs an IMU with a gyroscope. A failed probe on one boot
     // must not drop the saved value.
     case StrId::STR_TILT_PAGE_TURN:
@@ -413,7 +407,7 @@ inline bool isHiddenOnDevice(const SettingInfo& s) {
 // Replaces the font family and size entries with options built from the fonts
 // present; other entries are left unchanged.
 inline void buildFontOptions(SettingInfo& s, const SdCardFontRegistry* registry) {
-  if (s.nameId == StrId::STR_FONT_FAMILY && registry && registry->getFamilyCount() > 0) {
+  if (s.nameId == StrId::STR_FONT_FAMILY && (BoardConfig::isPicco() || (registry && registry->getFamilyCount() > 0))) {
     s = buildFontFamilySetting(registry);
   } else if (s.nameId == StrId::STR_FONT_SIZE) {
     // Unconditional: even with no SD fonts installed the sizes come from the
@@ -461,7 +455,9 @@ inline std::vector<SettingInfo> getSettingsList(const SdCardFontRegistry* regist
   v.reserve(countBaseSettings() + (dictionaries && !dictionaries->empty() ? 1 : 0));
   forEachSetting(
       registry, dictionaries, [](const char*) { return true; }, [&v](SettingInfo& s) { v.push_back(std::move(s)); });
-  if (dropCapRegistry) {
+  if (dropCapRegistry &&
+      (!BoardConfig::isPicco() ||
+       (SETTINGS.dropCapsEnabled && (dropCapRegistry->getFamilyCount() > 0 || SETTINGS.dropCapFontName[0] != '\0')))) {
     auto it = std::find_if(v.begin(), v.end(), [](const SettingInfo& s) { return s.nameId == StrId::STR_DROP_CAPS; });
     if (it != v.end()) v.insert(it + 1, buildDropCapFontSetting(dropCapRegistry));
   }

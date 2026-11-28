@@ -43,7 +43,7 @@
   reading orientation, the touch kill-switch, a screenshot, and sleep. **Which tiles it shows is a setting** (Settings → Display →
   Customise Control Center); the frontlight row always stays.
 - **Touch kill-switch** — turn the digitiser off for reading with a palm on the glass, from a tile or a key.
-- **Full touch routing for the Aurora chrome** — taps, drags and swipes across home, settings, the reader and every popup.
+- **Touch routing for the Aurora chrome** across home, Settings and the reader. [BOOX Picco supports taps, swipes, and press-and-hold controls](docs/controls.md#boox-picco).
 - **Pure 1-bit chrome** — the tab bar, option popups and control center drop their dithered-gray washes for solid/outlined shapes,
   which is what an e-ink panel actually renders cleanly.
 
@@ -59,6 +59,7 @@
   counting as user activity all come for free. A pin polled by hand outside the HAL gets none of that — GPIO10 spent a version
   doing exactly that, and paid with ~600 ms of tap latency and a device that slept while its owner was reading.
 - Two-zone navigation for button-only devices, plus a three-way **button hints** setting (off / front only / front + edge).
+  BOOX Picco uses a touch layout without button hints.
 
 **Vietnamese**
 
@@ -153,7 +154,9 @@ Check [our Devices page](https://crosspointreader.com/devices) for the full list
 
 - **Bluetooth page turners**: pair a remote under Settings → Connectivity → Bluetooth Page Turner. Map short and long presses to page turns, chapter navigation, the reader menu, or clipping selection.
 
-- **USB Drive mode (X4Pro)**: access the SD card as USB mass storage.
+- **USB Drive mode (X4 Pro and BOOX Picco)**: access the SD card as USB mass storage. On Picco, open USB Drive in Settings.
+- **Picco firmware installation**: the stock layout has one app slot at `0xE0000` and a separate `safeboot`
+  partition. Use Picco's app-only installation. Settings omits self-update over Wi-Fi and from the SD card on this board.
 
 - **Library workflow**: indexed title/author search, recently-added and alphabetical views, multilingual grouping, folder browser, recent books, and SD-cache management.
 
@@ -169,7 +172,7 @@ Check [our Devices page](https://crosspointreader.com/devices) for the full list
   - OPDS browser with saved servers (up to 8), search, pagination, and direct download; hold Back for one second and release in a catalog to return to the main menu
   - OTA update checks and installs from GitHub releases
 
-- **Customization**: night mode, multiple themes (Classic, Lyra, Lyra Extended, RoundedRaff), sleep screen modes including transparent overlays, front/side button remapping, status bar controls, power-button behavior, refresh cadence, and more.
+- **Customization**: night mode, the Aurora interface with a list or carousel home library, sleep screen modes including transparent overlays, front/side button remapping, status bar controls, power-button behavior, refresh cadence, and more.
 
 - **Localization**: 34 UI languages and counting, including CJK font fallback and RTL support.
 
@@ -258,17 +261,7 @@ See [Development quick start](#development-quick-start) below.
 
 On devices with external RAM enabled in CrossPoint, copy `.ttf`, `.otf`, or `.ttc` files to the SD card and select them as reader fonts. Put one file in `/fonts/` or `/.fonts/`, or put one family's files in a subfolder. See the [SD card font guide](./docs/sd-card-fonts.md) for the folder layout and styles.
 
-On other devices, convert the font to `.cpfont` first. `.cpfont` files also work on devices with external RAM enabled and have better performance. No firmware reflash is needed to add fonts.
-
-To make `.cpfont` files:
-
-1. Go to https://crosspointreader.com/fonts and open the "SD-card font builder" form.
-2. Upload up to four styles (regular, bold, italic, bold-italic), set the family name, point sizes, and Unicode range.
-3. Download the generated `.cpfont` files.
-4. Copy them to your SD card under `/fonts/YourFont/` (or `/.fonts/YourFont/` to hide the folder).
-5. Select the font on the device from the font settings.
-
-Conversion runs the firmware repo's `lib/EpdFont/scripts/fontconvert_sdcard.py` script unmodified, so output matches a local host build.
+Devices without external RAM use the built-in reading fonts only. No firmware reflash is needed to add fonts.
 
 ---
 

@@ -3268,8 +3268,8 @@ void CrossPointWebServer::handleFontList() const {
   server->send(200, "application/json", "");
   ChunkedReply reply(*server);
   char head[80];
-  // Vector (.ttf/.otf) fonts need PSRAM to stay resident; DRAM-only boards
-  // only take pre-rendered .cpfont uploads.
+  // Fonts are TrueType/OpenType and need PSRAM to stay resident; DRAM-only
+  // boards take no font uploads.
   snprintf(head, sizeof(head), "{\"maxFamilies\":%d,\"vectorFonts\":%s,\"families\":[",
            SdCardFontRegistry::MAX_SD_FAMILIES, HalMemory::getPsramHeap().totalBytes > 0 ? "true" : "false");
   reply.write(head);
@@ -3278,11 +3278,6 @@ void CrossPointWebServer::handleFontList() const {
   for (const auto& family : families) {
     doc.clear();
     doc["name"] = family.name;
-
-    JsonArray sizes = doc["sizes"].to<JsonArray>();
-    for (uint8_t s : family.availableSizes()) {
-      sizes.add(s);
-    }
 
     addFontFiles(family, doc["files"].to<JsonArray>());
 
@@ -3314,7 +3309,6 @@ void CrossPointWebServer::handleFontUploadData() {
       fontUpload.filePath.clear();
       fontUpload.valid = false;
       fontUpload.magicChecked = false;
-      fontUpload.isVector = false;
       fontUpload.bytesWritten = 0;
       fontUpload.bufferPos = 0;
       fontUpload.buffer.reset();
@@ -3327,14 +3321,12 @@ void CrossPointWebServer::handleFontUploadData() {
       String filename = upload.filename;
       filename.replace(' ', '_');
       // Validate filename: rejects path traversal (../, /, \) and enforces
-      // a .cpfont/.ttf/.otf basename of alphanumeric + hyphen + underscore.
+      // a .ttf/.otf basename of alphanumeric + hyphen + underscore.
       // Without this an attacker could supply
       // "../../.crosspoint/settings.json" as a "filename" and have it written
-      // outside the fonts directory. Vector fonts need PSRAM to stay
-      // resident, so DRAM-only boards only accept .cpfont.
+      // outside the fonts directory. The fonts need PSRAM to stay resident.
       const bool psramCapable = HalMemory::getPsramHeap().totalBytes > 0;
-      fontUpload.isVector = psramCapable && FontInstaller::isValidVectorFontFilename(filename.c_str());
-      if (!fontUpload.isVector && !FontInstaller::isValidCpfontFilename(filename.c_str())) {
+      if (!psramCapable || !FontInstaller::isValidVectorFontFilename(filename.c_str())) {
         LOG_ERR("WEB", "Invalid font filename: %s", filename.c_str());
         break;
       }
@@ -3375,15 +3367,10 @@ void CrossPointWebServer::handleFontUploadData() {
 
       // Validate magic bytes on first chunk only
       if (!fontUpload.magicChecked && upload.currentSize >= 8) {
-        bool magicOk;
-        if (fontUpload.isVector) {
-          // sfnt versions: 0x00010000 (TrueType), "OTTO" (CFF), "true" (Apple)
-          static constexpr uint8_t kTtfMagic[4] = {0x00, 0x01, 0x00, 0x00};
-          magicOk = memcmp(upload.buf, kTtfMagic, 4) == 0 || memcmp(upload.buf, "OTTO", 4) == 0 ||
-                    memcmp(upload.buf, "true", 4) == 0;
-        } else {
-          magicOk = memcmp(upload.buf, "CPFONT\0\0", 8) == 0;
-        }
+        // sfnt versions: 0x00010000 (TrueType), "OTTO" (CFF), "true" (Apple)
+        static constexpr uint8_t kTtfMagic[4] = {0x00, 0x01, 0x00, 0x00};
+        const bool magicOk = memcmp(upload.buf, kTtfMagic, 4) == 0 || memcmp(upload.buf, "OTTO", 4) == 0 ||
+                             memcmp(upload.buf, "true", 4) == 0;
         if (!magicOk) {
           LOG_ERR("WEB", "Invalid font magic bytes");
           fontUpload.valid = false;

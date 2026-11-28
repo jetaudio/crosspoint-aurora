@@ -47,15 +47,25 @@ class FileBrowserActivity final : public UiListActivity {
   // contract only needs them valid until the next provideRow() call.
   static constexpr size_t ROW_NAME_BUF_SIZE = 512;  // NAME_BUFFER_SIZE + "[]" + terminator slack
   char rowNameBuf[ROW_NAME_BUF_SIZE]{};
-  char rowExtBuf[16]{};
+  // Second line of a row: "Folder", or the file's kind and size ("EPUB · 1.2 MB").
+  char rowDetailBuf[48]{};
+  // File sizes for the rows on screen. A size costs one directory lookup, so the
+  // last few are kept; loadFiles() clears them with the listing.
+  struct SizeEntry {
+    int32_t index = -1;
+    uint32_t bytes = 0;
+  };
+  static constexpr size_t SIZE_CACHE_ROWS = 16;
+  SizeEntry sizeCache[SIZE_CACHE_ROWS]{};
+  uint8_t sizeCacheNext = 0;
+  uint32_t fileSizeFor(uint16_t index);
+  // "SD card › books › Fantasy", shortened from the left to fit `maxWidth`.
+  std::string breadcrumb(int fontId, int maxWidth) const;
   static void provideRow(void* ctx, uint16_t index, freeink::ui::ListItem& item);
 
   // CJK fallback glyphs are prewarmed for a bounded window of rows around the
   // viewport (one SD pass per list page, like the reader TOC) instead of the
   // whole folder. -1 = nothing prewarmed; reset by loadFiles().
-  static constexpr int PREWARM_WINDOW = 24;
-  int prewarmedStart = -1;
-  void prewarmRowGlyphs(int start);
 
   int listCount() const override { return static_cast<int>(files.size()); }
   void buildScreen(UiScreen& screen) override;

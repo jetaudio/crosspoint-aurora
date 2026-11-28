@@ -991,10 +991,12 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int fo
   std::string capText;
   if (dropCap_) {
     capText = dropCap_->text;
-    size_t capCodepoints = 0;
-    const auto* cp = reinterpret_cast<const unsigned char*>(capText.c_str());
-    while (utf8NextCodepoint(&cp) != 0) {
-      ++capCodepoints;
+    size_t capCodepoints = dropCap_->stripCodepoints;
+    if (capCodepoints == 0) {
+      const auto* cp = reinterpret_cast<const unsigned char*>(capText.c_str());
+      while (utf8NextCodepoint(&cp) != 0) {
+        ++capCodepoints;
+      }
     }
     if (capCodepoints > 0) {
       stripLeadingCodepoints(capCodepoints);
@@ -1021,55 +1023,6 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int fo
   isNaturalAlign =
       blockStyle.alignment == CssTextAlign::Justify ||
       (blockStyle.isRtl ? blockStyle.alignment == CssTextAlign::Right : blockStyle.alignment == CssTextAlign::Left);
-
-  // Ensure SD card font glyph metrics are loaded before measuring word widths.
-  // For flash-based fonts isSdCardFont() returns false and this block is skipped
-  // entirely — no heap allocation. For SD card fonts this reads glyph metadata
-  // (advanceX only, no bitmaps) for all unique codepoints in this paragraph so
-  // that calculateWordWidths() can measure text without on-demand SD I/O.
-  // Every size in the paragraph measures through its own font: the block font plus any
-  // inline-size slots resolved by the parser.
-  int32_t paragraphFonts[MAX_SIZE_SLOTS] = {fontId};
-  size_t paragraphFontCount = 1;
-  for (uint8_t slot = 1; slot < sizeSlotCount; ++slot) {
-    const int32_t slotFont = sizeSlotFontIds[slot];
-    if (slotFont != 0 && std::find(paragraphFonts, paragraphFonts + paragraphFontCount, slotFont) ==
-                             paragraphFonts + paragraphFontCount) {
-      paragraphFonts[paragraphFontCount++] = slotFont;
-    }
-  }
-  const bool anySdFont = std::any_of(paragraphFonts, paragraphFonts + paragraphFontCount,
-                                     [&renderer](const int32_t font) { return renderer.isSdCardFont(font); });
-  if (anySdFont) {
-    // Style mask: only ask the SD font to load advances for styles actually
-    // used in this paragraph. Style index is the low two bits (regular/bold/
-    // italic/bold-italic); the underline bit is irrelevant to advance metrics.
-    uint8_t styleMask = 0;
-    for (auto s : wordStyles) {
-      styleMask |= static_cast<uint8_t>(1u << (static_cast<uint8_t>(s) & 0x03));
-    }
-    if (styleMask == 0) styleMask = 0x01;  // defensive: regular only
-    const bool includeSmallCaps = std::any_of(wordSizeSlots.begin(), wordSizeSlots.end(), [](const uint8_t slot) {
-      return (slot & TextBlock::SMALL_CAPS_SLOT_FLAG) != 0;
-    });
-    // Hand the arena chunks over as packed NUL-separated word runs. Two small
-    // pointer tables (~8 B per live chunk) instead of per-word iteration.
-    std::vector<const char*> segments;
-    std::vector<size_t> segmentLens;
-    segments.reserve(wordStore.chunkCount());
-    segmentLens.reserve(wordStore.chunkCount());
-    for (size_t i = 0; i < wordStore.chunkCount(); ++i) {
-      const char* data = wordStore.chunkData(i);
-      if (!data) continue;  // retired chunk
-      segments.push_back(data);
-      segmentLens.push_back(wordStore.chunkUsed(i));
-    }
-    for (size_t i = 0; i < paragraphFontCount; ++i) {
-      if (!renderer.isSdCardFont(paragraphFonts[i])) continue;
-      renderer.ensureSdCardFontReady(paragraphFonts[i], segments.data(), segmentLens.data(), segments.size(),
-                                     words.size() > 1, hyphenationEnabled, styleMask, includeSmallCaps);
-    }
-  }
 
   const int pageWidth = viewportWidth;
   auto wordWidths = calculateWordWidths(renderer, fontId);

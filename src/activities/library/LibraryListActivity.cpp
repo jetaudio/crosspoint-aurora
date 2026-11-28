@@ -263,7 +263,17 @@ void LibraryListActivity::onRowLongPress(const int index) {
   } else if (deleteEligible()) {
     promptDeleteBook(index);
   } else if (!groupsCollapsed && groupable()) {
-    collapseGroups(index);
+    if (!BoardConfig::isPicco()) {
+      collapseGroups(index);
+      return;
+    }
+    const char* options[] = {tr(STR_LIBRARY_GROUPS), tr(STR_DELETE)};
+    app.clearTapFlash();
+    optionPopup.show(tr(STR_LIBRARY), options, 2, 0, [this, index](const int choice) {
+      if (choice == 0) collapseGroups(index);
+      if (choice == 1) promptDeleteBook(index);
+    });
+    requestUpdate();
   } else {
     activateIndex(index);
   }

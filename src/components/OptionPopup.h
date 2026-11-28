@@ -9,6 +9,7 @@
 
 #include "GfxRenderer.h"
 #include "MappedInputManager.h"
+#include "components/PiccoTapPager.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
 
@@ -86,6 +87,18 @@ class OptionPopup {
           selectedIndex = event.value;
           active = false;
           if (onSelectCallback) onSelectCallback(selectedIndex.load());
+          haptic_feedback::touchAction();
+          requestUpdate();
+          return true;
+        }
+        if (event && event.action == PiccoTapPager::ACTION) {
+          pendingScroll.fetch_add(event.value * visibleOptions.load());
+          haptic_feedback::touchAction();
+          requestUpdate();
+          return true;
+        }
+        if (event && event.action == ACTION_CANCEL) {
+          active = false;
           haptic_feedback::touchAction();
           requestUpdate();
           return true;
@@ -284,8 +297,19 @@ class OptionPopup {
     props.visibleOptions = 1;
     const int singleOptionHeight = fui::optionDialogHeight(target, props, width);
     const int maxHeight = screen.height - metrics.optionPopupDialogSideMargin * 2;
+    const int step = props.buttonHeight + props.gap;
+    const bool needsCancel =
+        BoardConfig::isPicco() && std::none_of(ownedStrings.begin(), ownedStrings.begin() + count,
+                                               [](const auto& label) { return label == tr(STR_CANCEL); });
+    const int cancelHeight = needsCancel ? theme.minTouchSize : 0;
+    const int cancelSpace = needsCancel ? cancelHeight + props.gap : 0;
+    const int capacity =
+        std::clamp(1 + (maxHeight - cancelSpace - singleOptionHeight) / step, 1, static_cast<int>(count));
+    const bool pager = BoardConfig::isPicco() && capacity < count;
+    const int pagerSpace = pager ? PiccoTapPager::HEIGHT + props.gap : 0;
+    const int footerHeight = cancelSpace + pagerSpace;
     const int visibleCount =
-        std::clamp(1 + (maxHeight - singleOptionHeight) / (props.buttonHeight + props.gap), 1, static_cast<int>(count));
+        std::clamp(1 + (maxHeight - footerHeight - singleOptionHeight) / step, 1, static_cast<int>(count));
     if (follow) {
       firstOption = fui::listTopIndexFor(selected, firstOption, visibleCount, count);
     }
@@ -294,13 +318,29 @@ class OptionPopup {
     visibleOptions = visibleCount;
     props.firstOption = static_cast<uint8_t>(firstOption);
     props.visibleOptions = static_cast<uint8_t>(visibleCount);
+    // Extend the panel and reserve its bottom for the pager and Cancel.
+    props.padding.bottom += footerHeight;
     const int16_t height = fui::optionDialogHeight(target, props, width);
-    const fui::Rect dialogRect = fui::centeredRect(screen, fui::Size{width, height});
+    const auto dialogRect = fui::centeredRect(screen, fui::Size{width, height});
+    const auto inner = dialogRect.inset(fui::Insets{innerPadding, innerPadding, innerPadding, innerPadding});
 
     // Chrome guard first, options after: route() scans newest-first, so the
     // option buttons win inside the dialog and the guard absorbs the rest.
     frame.hit(dialogRect, ACTION_CHROME, 0, fui::InputTouch);
     fui::optionDialog(frame, dialogRect, props);
+    if (pager) {
+      const int16_t pagerTop = static_cast<int16_t>(inner.bottom() - cancelSpace - PiccoTapPager::HEIGHT);
+      PiccoTapPager::drawButtons(frame, fui::Rect{inner.x, pagerTop, inner.width, PiccoTapPager::HEIGHT});
+    }
+    if (cancelHeight > 0) {
+      fui::ButtonProps cancel;
+      cancel.action = ACTION_CANCEL;
+      cancel.inputMask = fui::InputTouch;
+      cancel.label = tr(STR_CANCEL);
+      cancel.text = theme.smallText;
+      const int16_t cancelTop = static_cast<int16_t>(inner.bottom() - cancelHeight);
+      fui::button(frame, fui::Rect{inner.x, cancelTop, inner.width, static_cast<int16_t>(cancelHeight)}, cancel);
+    }
     // Atomically make this generation the one handleInput() reads, now that
     // every hit() call for this frame is done.
     interactions.publish();
@@ -317,11 +357,12 @@ class OptionPopup {
   }
 
  private:
-  // Bound the option array and touch table; +1 slot for the chrome guard.
+  // Room for dialog chrome, two paging buttons and Picco's cancel button.
   static constexpr int MAX_OPTIONS = 16;
-  static constexpr size_t INTERACTION_CAPACITY = MAX_OPTIONS + 1;
+  static constexpr size_t INTERACTION_CAPACITY = MAX_OPTIONS + 3 + (FREEINK_DEVICE_PICCO ? 1 : 0);
   static constexpr freeink::ui::ActionId ACTION_OPTION = 1;
   static constexpr freeink::ui::ActionId ACTION_CHROME = 2;
+  static constexpr freeink::ui::ActionId ACTION_CANCEL = 3;
 
   void activate(int currentIndex, std::function<void(int)> onSelect) {
     const int count = std::min<int>(ownedStrings.size(), MAX_OPTIONS);

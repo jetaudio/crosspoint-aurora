@@ -5,6 +5,7 @@
 #include <GfxRenderer.h>
 #include <HalClock.h>
 #include <HalDisplay.h>
+#include <HalFrontlight.h>
 #include <LibraryBuilder.h>
 #include <Logging.h>
 #include <Memory.h>
@@ -15,12 +16,14 @@
 #include <cstring>
 
 #include "AboutActivity.h"
+#include "BatteryMonitorActivity.h"
 #include "BleSettingsActivity.h"
 #include "ButtonRemapActivity.h"
 #include "ClearCacheActivity.h"
 #include "ClockSettingsActivity.h"
+#include "ControlCenterSettingsActivity.h"
 #include "CrossPointSettings.h"
-#include "FontDownloadActivity.h"
+#include "FontPickerActivity.h"
 #include "HomeButtonSettingsActivity.h"
 #include "KOReaderSettingsActivity.h"
 #include "KeyboardLayoutsActivity.h"
@@ -28,19 +31,23 @@
 #include "MappedInputManager.h"
 #include "OpdsServerListActivity.h"
 #include "OtaUpdateActivity.h"
+#include "ReaderTouchZonesActivity.h"
 #include "SdCardFontSystem.h"
 #include "SdFirmwareUpdateActivity.h"
 #include "SettingsList.h"
 #include "SilentRestart.h"
 #include "StatusBarSettingsActivity.h"
 #include "TextSettingsActivity.h"
+#include "activities/ActivityManager.h"
 #include "activities/network/WifiSelectionActivity.h"
+#include "activities/util/FrontlightPanelActivity.h"
 #include "activities/util/IntervalSelectionActivity.h"
 #include "components/UITheme.h"
 #include "components/UIThemeTokens.h"
 #include "components/UiAppHelpers.h"
 #include "fontIds.h"
 #include "util/PluginEvents.h"
+#include "util/ScreenOrientation.h"
 
 namespace fui = freeink::ui;
 
@@ -88,7 +95,8 @@ bool belongsToControlsGroup(const SettingInfo& setting, ControlsGroup group) {
   const bool shared = field == &CrossPointSettings::longPressButtonBehavior;
   switch (group) {
     case ControlsGroup::Power:
-      return power || field == &CrossPointSettings::pwrBtnFootnoteBack;
+      return power || field == &CrossPointSettings::pwrBtnFootnoteBack ||
+             field == &CrossPointSettings::pwrBtnLongAction;
     case ControlsGroup::Front:
       return shared || menu || field == &CrossPointSettings::frontButtonFollowOrientation ||
              field == &CrossPointSettings::backShortToFileBrowser;
@@ -121,13 +129,17 @@ void SectionSettingsActivity::rebuildSettings() {
   std::vector<DictionaryEntry> dictionaries;
   if (section == SettingsSection::Reader) DictionaryRegistry::discover(dictionaries);
 
-  auto all = getSettingsList(&sdFontSystem.registry(), &dictionaries);
+  auto all = getSettingsList(
+      &sdFontSystem.registry(), &dictionaries,
+      BoardConfig::isPicco() && section == SettingsSection::Reader ? &sdFontSystem.dropCapRegistry() : nullptr);
 
   const auto include = [this](const SettingInfo& setting) {
     return sectionFor(setting) == section && showOnDevice(setting) &&
            (section != SettingsSection::Controls || belongsToControlsGroup(setting, controlsGroup));
   };
   const size_t count = std::count_if(all.begin(), all.end(), include);
+  RenderLock lock(*this);
+  closeRouting();
   settings.clear();
   settings.reserve(count + EXTRA_ROWS_PER_SECTION);
 
@@ -135,13 +147,25 @@ void SectionSettingsActivity::rebuildSettings() {
     if (target == section) settings.push_back(SettingInfo::Action(name, action));
   };
 
+  if (BoardConfig::isPicco()) {
+    if (Frontlight.present())
+      addAction(SettingsSection::Display, StrId::STR_FRONTLIGHT, SettingAction::AdjustFrontlight);
+    addAction(SettingsSection::Display, StrId::STR_CUSTOMISE_CONTROL_CENTER, SettingAction::CustomiseControlCenter);
+#if FREEINK_CAP_USB_MSC
+    addAction(SettingsSection::Network, StrId::STR_USB_DRIVE, SettingAction::UsbDrive);
+#endif
+  }
+
   // Language leads so a user stuck in an unfamiliar language finds it first.
   addAction(SettingsSection::General, StrId::STR_LANGUAGE, SettingAction::Language);
   addAction(SettingsSection::General, StrId::STR_KEYBOARD_LAYOUTS, SettingAction::KeyboardLayouts);
+  if (BoardConfig::isPicco()) {
+    addAction(SettingsSection::General, StrId::STR_BATTERY_MONITOR, SettingAction::BatteryMonitor);
+  }
   addAction(SettingsSection::Reader, StrId::STR_TEXT_SETTINGS, SettingAction::TextSettings);
-  addAction(SettingsSection::Reader, StrId::STR_MANAGE_FONTS, SettingAction::DownloadFonts);
   if (section == SettingsSection::Controls) {
     if (controlsGroup == ControlsGroup::Root) {
+      if (BoardConfig::isPicco()) addAction(section, StrId::STR_TOUCH_ZONES, SettingAction::ReaderTouchZones);
       if (BoardConfig::hasHomeKey()) {
         addAction(section, StrId::STR_HOME_BUTTON, SettingAction::HomeButton);
       }
@@ -213,7 +237,7 @@ void SectionSettingsActivity::rebuildSettings() {
 }
 
 SectionSettingsActivity::SectionSettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
-                                   const SettingsSection section, const ControlsGroup controlsGroup)
+                                                 const SettingsSection section, const ControlsGroup controlsGroup)
     : UiListActivity("Settings", renderer, mappedInput), section(section), controlsGroup(controlsGroup) {}
 
 void SectionSettingsActivity::onEnter() {
@@ -270,15 +294,13 @@ void SectionSettingsActivity::activateIndex(const int index) {
 }
 
 void SectionSettingsActivity::applyUiSettingChange(uint8_t CrossPointSettings::* valuePtr) {
-  // Theme changes take effect immediately, on this screen — reload the theme
-  // and re-derive the app's tokens so the very next repaint is in the new look.
-  if (valuePtr != &CrossPointSettings::uiTheme) {
+  if (BoardConfig::isPicco() && valuePtr == &CrossPointSettings::orientation) {
+    RenderLock lock(*this);
+    applyScreenOrientation(renderer);
+    renderer.promoteNextRefresh(HalDisplay::FULL_REFRESH);
+    resetUi();
     return;
   }
-  UITheme::getInstance().reload();
-  // Re-derive the shared tokens for the new look; the gate stays closed until
-  // the repaint that rebuilds the interaction table in the new layout.
-  resetUi();
 }
 
 bool SectionSettingsActivity::handleCustomInput() {
@@ -301,6 +323,14 @@ void SectionSettingsActivity::toggleSelectedSetting() {
     return;
   }
 
+  if (setting.nameId == StrId::STR_DROP_CAP_FONT) {
+    startActivityForResult(
+        std::make_unique<FontPickerActivity>(renderer, mappedInput, &sdFontSystem.dropCapRegistry(),
+                                             FontPickerActivity::Mode::DropCap),
+        [this](const ActivityResult&) { rebuildSettings(); });
+    return;
+  }
+
   if (setting.type == SettingType::TOGGLE && setting.valuePtr != nullptr) {
     // Toggle the boolean value using the member pointer
     const bool currentValue = SETTINGS.*(setting.valuePtr);
@@ -308,7 +338,7 @@ void SectionSettingsActivity::toggleSelectedSetting() {
   } else if (setting.type == SettingType::ENUM && setting.valuePtr != nullptr) {
     const uint8_t currentValue = SETTINGS.*(setting.valuePtr);
     const auto enumLabels = setting.enumLabels();
-    if (enumLabels.size() > 2) {
+    if (enumLabels.size() > 2 || setting.valuePtr == &CrossPointSettings::piccoPowerButtonMode) {
       const auto valuePtr = setting.valuePtr;
       optionPopup.show(setting.nameId, enumLabels.data(), static_cast<int>(enumLabels.size()), currentValue,
                        [this, valuePtr, sleepScreenChanged, quickResumeTimeoutChanged](int idx) {
@@ -357,6 +387,9 @@ void SectionSettingsActivity::toggleSelectedSetting() {
     auto resultHandler = [this](const ActivityResult&) { SETTINGS.saveToFile(); };
 
     switch (setting.action) {
+      case SettingAction::ReaderTouchZones:
+        openReaderTouchZones(renderer, mappedInput);
+        return;
       case SettingAction::ControlsPower:
       case SettingAction::ControlsFront:
       case SettingAction::ControlsSide:
@@ -379,7 +412,8 @@ void SectionSettingsActivity::toggleSelectedSetting() {
             break;  // Only the four group actions reach this branch.
         }
         // The activity stack owns the child until Back returns to this menu.
-        auto activity = makeUniqueNoThrow<SectionSettingsActivity>(renderer, mappedInput, SettingsSection::Controls, group);
+        auto activity =
+            makeUniqueNoThrow<SectionSettingsActivity>(renderer, mappedInput, SettingsSection::Controls, group);
         if (!activity) {
           LOG_ERR("SET", "OOM: Controls settings (%u bytes)", static_cast<unsigned>(sizeof(SectionSettingsActivity)));
           return;
@@ -447,6 +481,18 @@ void SectionSettingsActivity::toggleSelectedSetting() {
         startActivityForResult(std::move(activity), resultHandler);
         break;
       }
+      case SettingAction::AdjustFrontlight:
+        startActivityForResult(std::make_unique<FrontlightPanelActivity>(renderer, mappedInput), resultHandler);
+        break;
+      case SettingAction::CustomiseControlCenter:
+        startActivityForResult(std::make_unique<ControlCenterSettingsActivity>(renderer, mappedInput), resultHandler);
+        break;
+      case SettingAction::BatteryMonitor:
+        startActivityForResult(std::make_unique<BatteryMonitorActivity>(renderer, mappedInput), resultHandler);
+        break;
+      case SettingAction::UsbDrive:
+        activityManager.goToUsbDrive();
+        break;
       case SettingAction::ClearCache:
         startActivityForResult(std::make_unique<ClearCacheActivity>(renderer, mappedInput), resultHandler);
         break;
@@ -469,16 +515,8 @@ void SectionSettingsActivity::toggleSelectedSetting() {
       case SettingAction::SdFirmwareUpdate:
         startActivityForResult(std::make_unique<SdFirmwareUpdateActivity>(renderer, mappedInput), resultHandler);
         break;
-      case SettingAction::DownloadFonts:
-        startActivityForResult(std::make_unique<FontDownloadActivity>(renderer, mappedInput),
-                               [this](const ActivityResult&) {
-                                 SETTINGS.saveToFile();
-                                 rebuildSettings();
-                               });
-        break;
       case SettingAction::TextSettings:
-        startActivityForResult(std::make_unique<TextSettingsActivity>(renderer, mappedInput, &sdFontSystem.registry(),
-                                                                      TextSettingsActivity::Tab::Family),
+        startActivityForResult(std::make_unique<TextSettingsActivity>(renderer, mappedInput, &sdFontSystem.registry()),
                                [this](const ActivityResult&) {
                                  // TextSettingsActivity saves on each change; no save needed here.
                                  rebuildSettings();
@@ -541,7 +579,8 @@ void SectionSettingsActivity::toggleSelectedSetting() {
   nav.selected = std::min(selectedSetting, static_cast<int>(settings.size()) - 1);
 }
 
-void SectionSettingsActivity::syncQuickResumeTimeoutForSleepScreen(bool sleepScreenChanged, bool quickResumeTimeoutChanged) {
+void SectionSettingsActivity::syncQuickResumeTimeoutForSleepScreen(bool sleepScreenChanged,
+                                                                   bool quickResumeTimeoutChanged) {
   if (quickResumeTimeoutChanged) {
     preserveQuickResumeTimeoutOn =
         SETTINGS.quickResumeSleepScreen == CrossPointSettings::QUICK_RESUME_SLEEP_SCREEN::QUICK_RESUME_AFTER_TIMEOUT;

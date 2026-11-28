@@ -8,6 +8,10 @@
 #include <XteinkDetect.h>
 #include <esp_sleep.h>
 
+#if FREEINK_DEVICE_PICCO
+#include "HalPowerManager.h"
+#endif
+
 #if FREEINK_DEVICE_LILYGO
 #include <BoardT5S3.h>
 #endif
@@ -361,6 +365,7 @@ namespace {
 // Cached BQ25896 status register (REG0B). Both charging questions below come
 // from this one byte, so it is read once per interval rather than once per
 // question -- this is I2C on a bus shared with the panel PMIC.
+#if !FREEINK_DEVICE_PICCO
 bool readChargerStatusCached(uint8_t& out) {
   const auto& g = BoardConfig::ACTIVE.batteryGauge;
   if (g.chargerAddr == 0) return false;
@@ -389,9 +394,14 @@ bool readChargerStatusCached(uint8_t& out) {
   out = cachedStatus;
   return cachedOk;
 }
+
+#endif
 }  // namespace
 
 bool HalGPIO::isCharging() const {
+#if FREEINK_DEVICE_PICCO
+  return powerManager.getPiccoBatteryStatus().externalPower;
+#else
   // A dedicated detect pin is instant and authoritative wherever a board has one.
   if (BoardConfig::ACTIVE.usbDetect >= 0) {
     return digitalRead(BoardConfig::ACTIVE.usbDetect) == HIGH;
@@ -416,11 +426,13 @@ bool HalGPIO::isCharging() const {
   // No charger IC (or the read failed): fall back to the gauge's own view.
   static const BatteryMonitor chargeMonitor;
   return chargeMonitor.isCharging();
+#endif
 }
 
 bool HalGPIO::enterChargerShipMode() const {
   const auto& g = BoardConfig::ACTIVE.batteryGauge;
   if (g.chargerAddr == 0) return false;
+  if (g.chargerType == BoardConfig::ChargerType::Sgm41562) return BatteryMonitor::enterShipMode();
   // REG09: bit 5 BATFET_DIS (ship mode), bit 3 BATFET_DLY (wait tSM_DLY ~10 s
   // before opening -- cleared so the cut is immediate), bit 2 BATFET_RST_EN
   // (left as-is). Read-modify-write so the ICO / timer bits survive.
@@ -451,14 +463,21 @@ bool HalGPIO::enterChargerShipMode() const {
 }
 
 bool HalGPIO::isChargeComplete() const {
+#if FREEINK_DEVICE_PICCO
+  return powerManager.getPiccoBatteryStatus().chargeComplete;
+#else
   constexpr uint8_t BQ25896_PG_STAT = 1u << 2;
   constexpr uint8_t BQ25896_CHRG_DONE = 0x03;  // CHRG_STAT bits [4:3]
   uint8_t status = 0;
   if (!readChargerStatusCached(status)) return false;
   return (status & BQ25896_PG_STAT) != 0 && ((status >> 3) & 0x03) == BQ25896_CHRG_DONE;
+#endif
 }
 
 bool HalGPIO::isUsbConnected() const {
+#if FREEINK_DEVICE_PICCO
+  return powerManager.getPiccoBatteryStatus().externalPower;
+#else
   if (!deviceIsX3() && BoardConfig::ACTIVE.usbDetect >= 0) {
     return digitalRead(BoardConfig::ACTIVE.usbDetect) == HIGH;
   }
@@ -475,6 +494,7 @@ bool HalGPIO::isUsbConnected() const {
   const bool present = battery.isExternalPowerPresent(&known);
   if (known) return present;
   return battery.isCharging();
+#endif
 }
 
 bool HalGPIO::coldBootImpliesPowerButton() const {

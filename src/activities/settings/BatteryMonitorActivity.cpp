@@ -1,6 +1,8 @@
 #include "BatteryMonitorActivity.h"
 
+#include <BoardConfig.h>
 #include <GfxRenderer.h>
+#include <HalPowerManager.h>
 #include <I18n.h>
 
 #include <algorithm>
@@ -77,11 +79,34 @@ void BatteryMonitorActivity::addRow(const char* label, std::string value, const 
 }
 
 void BatteryMonitorActivity::rebuildRows() {
-  usage_ = BatteryLog::usage();
   rowLabels_.clear();
   rowValues_.clear();
   rowItems_.clear();
 
+#if FREEINK_DEVICE_PICCO
+  const auto status = powerManager.getPiccoBatteryStatus();
+  char reading[32];
+  if (status.percentageKnown && status.millivoltsKnown) {
+    snprintf(reading, sizeof(reading), "%u%% · %u mV", static_cast<unsigned>(status.percentage),
+             static_cast<unsigned>(status.millivolts));
+  } else if (status.percentageKnown) {
+    snprintf(reading, sizeof(reading), "%u%%", static_cast<unsigned>(status.percentage));
+  } else {
+    snprintf(reading, sizeof(reading), "—");
+  }
+  addRow(tr(STR_BATTERY), reading);
+  const char* source = "—";
+  if (status.externalPowerKnown) {
+    source = status.chargeComplete  ? tr(STR_CHARGED)
+             : status.charging      ? tr(STR_CHARGING)
+             : status.externalPower ? tr(STR_PICCO_BATTERY_USB)
+                                    : tr(STR_PICCO_BATTERY_DISCHARGING);
+  }
+  addRow(tr(STR_PICCO_BATTERY_POWER_SOURCE), source);
+  return;
+#endif
+
+  usage_ = BatteryLog::usage();
   addRow(tr(STR_BATT_SINCE_CHARGE), "", /*isHeader=*/true);
 
   if (!usage_.valid || usage_.onCharger) {

@@ -6,15 +6,19 @@
 #include <HalGPIO.h>
 #include <HalStorage.h>
 #include <I18n.h>
+#include <Logging.h>
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
 
 #include "CrossPointSettings.h"
 #include "RecentBooksStore.h"
 #include "components/HeaderBackTapTarget.h"
+#include "components/PiccoTapPager.h"
 #include "components/UITheme.h"
 #include "components/icons/book.h"
 #include "components/icons/cover.h"
@@ -48,14 +52,22 @@ Rect dockRect(const Rect& barRect) {
   return Rect(barRect.x + kDockSideMargin, barRect.y + kDockTopGap, barRect.width - 2 * kDockSideMargin,
               barRect.height - kDockTopGap - kDockBottomGap);
 }
-constexpr int kProgBarHeight = 10;     // "Now Reading" progress bar height
-constexpr int kCardHeight = 76;        // Recent-book card height
-constexpr int kCardGap = 8;            // Vertical gap between recent-book cards
-constexpr int kCardCoverW = 48;        // Card cover width (>= thumb width; height = homeCardCoverHeight)
-constexpr int kCardPad = 10;           // Gap between a card's cover and its text
-constexpr int kSettingRowHeight = 40;  // Settings value row height
-constexpr int kSettingValueCol = 150;  // Reserved width for the right value column
-constexpr int kSettingArrow = 7;       // Triangle arrow size for adjustable values
+constexpr int kProgBarHeight = 10;  // "Now Reading" progress bar height
+constexpr int kCardHeight = 76;     // Recent-book card height
+constexpr int kCardGap = 8;         // Vertical gap between recent-book cards
+constexpr int kCardCoverW = 48;     // Card cover width (>= thumb width; height = homeCardCoverHeight)
+constexpr int kCardPad = 10;        // Gap between a card's cover and its text
+// Carousel home (homeLibraryStyle): a cover-flow strip, centre cover at full size.
+constexpr int kCarouselTopGap = 16;      // Status-bar rule to the covers
+constexpr int kCarouselTextGap = 14;     // Covers to the title
+constexpr int kCarouselMark = 8;         // Position mark size
+constexpr int kCarouselMarkGap = 6;      // Gap between position marks
+constexpr int kCarouselOverlap = 4;      // How far a side cover tucks under its inner neighbour
+constexpr int kCarouselRing = 4;         // White ring separating the centre cover from the fan
+constexpr int kCarouselCoverRadius = 6;  // Centre cover outline corner radius
+constexpr int kSettingRowHeight = 40;    // Settings value row height
+constexpr int kSettingValueCol = 150;    // Reserved width for the right value column
+constexpr int kSettingArrow = 7;         // Triangle arrow size for adjustable values
 constexpr int kTitleFontId = UI_12_FONT_ID;
 constexpr int kBodyFontId = UI_10_FONT_ID;
 // Settings rows use UI_10 (not the larger UI_12 of home/list titles) so the screen
@@ -99,7 +111,8 @@ const uint8_t* barIconBitmap(UIIcon icon) {
 }
 }  // namespace
 
-int AuroraTheme::drawHeaderBar(const GfxRenderer& renderer, int x, int top, int width, const char* title) const {
+int AuroraTheme::drawHeaderBar(const GfxRenderer& renderer, int x, int top, int width, const char* title,
+                               const int titleInset) const {
   const auto& metrics = AuroraMetrics::values;
   const int P = metrics.contentSidePadding;
   const int textY = top + kStatusY;
@@ -121,9 +134,10 @@ int AuroraTheme::drawHeaderBar(const GfxRenderer& renderer, int x, int top, int 
   if (title != nullptr) {
     const int rightReserve = P + metrics.batteryWidth + 52;  // battery icon + "NN%"
     const int titleLimit = clockW > 0 ? clockX - kTitleClockGap : x + width - rightReserve;
-    const int maxW = std::max(20, titleLimit - (x + P));
+    const int titleX = x + P + titleInset;
+    const int maxW = std::max(20, titleLimit - titleX);
     const auto t = renderer.truncatedText(kTitleFontId, title, maxW, EpdFontFamily::BOLD);
-    renderer.drawText(kTitleFontId, x + P, textY, t.c_str(), true, EpdFontFamily::BOLD);
+    renderer.drawText(kTitleFontId, titleX, textY, t.c_str(), true, EpdFontFamily::BOLD);
   }
 
   if (clockW > 0) {
@@ -146,6 +160,10 @@ int AuroraTheme::drawHeaderBar(const GfxRenderer& renderer, int x, int top, int 
 void AuroraTheme::drawHomeScreen(GfxRenderer& renderer, Rect content, const std::vector<RecentBook>& recentBooks,
                                  const std::vector<std::string>& barLabels, const std::vector<UIIcon>& barIcons,
                                  int listSelected, int activeTab) const {
+  if (SETTINGS.homeLibraryStyle == CrossPointSettings::HOME_LIBRARY_CAROUSEL) {
+    drawHomeCarousel(renderer, content, recentBooks, barLabels, barIcons, listSelected, activeTab);
+    return;
+  }
   const auto& metrics = AuroraMetrics::values;
   const int W = content.width;
   const int P = metrics.contentSidePadding;
@@ -164,6 +182,9 @@ void AuroraTheme::drawHomeScreen(GfxRenderer& renderer, Rect content, const std:
 
   const int dividerY = drawHeaderBar(renderer, content.x, content.y, W, tr(STR_HOME_CONTINUE));
   const int thumbY = dividerY + 12;
+  const bool compactPicco = BoardConfig::isPicco() && renderer.getScreenWidth() > renderer.getScreenHeight();
+  const int thumbHeight = compactPicco ? 128 : kThumbHeight;
+  const int thumbWidth = compactPicco ? 86 : kThumbWidth;
 
   // Draw a cached cover thumbnail into the given rect. The thumbnail is generated once by
   // HomeActivity at thumbHeight (the featured cover at homeCoverHeight, the small card covers
@@ -215,13 +236,14 @@ void AuroraTheme::drawHomeScreen(GfxRenderer& renderer, Rect content, const std:
   if (hasFeatured) {
     const RecentBook& book = recentBooks[0];
     const int thumbX = P;
-    drawCover(book, thumbX, thumbY, kThumbWidth, kThumbHeight, metrics.homeCoverHeight);
+    drawCover(book, thumbX, thumbY, thumbWidth, thumbHeight, metrics.homeCoverHeight);
 
     // Title + author + progress block to the right of the cover, vertically centered
     // against the tall cover.
-    const int txtX = thumbX + kThumbWidth + kTextGap;
+    const int txtX = thumbX + thumbWidth + kTextGap;
     const int txtW = W - P - txtX;
-    const auto titleLines = renderer.wrappedText(kTitleFontId, book.title.c_str(), txtW, 3, EpdFontFamily::BOLD);
+    const auto titleLines =
+        renderer.wrappedText(kTitleFontId, book.title.c_str(), txtW, compactPicco ? 2 : 3, EpdFontFamily::BOLD);
     const bool hasAuthor = !book.author.empty();
     const bool hasProgress = book.progressPercent != RecentBook::kProgressUnknown;
     const int titleLineH = renderer.getLineHeight(kTitleFontId);
@@ -232,7 +254,7 @@ void AuroraTheme::drawHomeScreen(GfxRenderer& renderer, Rect content, const std:
     if (hasAuthor) blockHeight += bodyLineH + 6;
     if (hasProgress) blockHeight += 12 + std::max(capLineH, kProgBarHeight);
 
-    int textY = thumbY + std::max(4, (kThumbHeight - blockHeight) / 2);
+    int textY = thumbY + std::max(4, (thumbHeight - blockHeight) / 2);
     for (const auto& line : titleLines) {
       renderer.drawText(kTitleFontId, txtX, textY, line.c_str(), true, EpdFontFamily::BOLD);
       textY += titleLineH;
@@ -260,7 +282,7 @@ void AuroraTheme::drawHomeScreen(GfxRenderer& renderer, Rect content, const std:
       const int boxX = P - 6;
       const int boxY = thumbY - 6;
       const int boxW = W - 2 * (P - 6);
-      const int boxH = kThumbHeight + 12;
+      const int boxH = thumbHeight + 12;
       renderer.drawRect(boxX, boxY, boxW, boxH);
       renderer.drawRect(boxX + 1, boxY + 1, boxW - 2, boxH - 2);
     }
@@ -270,7 +292,7 @@ void AuroraTheme::drawHomeScreen(GfxRenderer& renderer, Rect content, const std:
     const int boxX = P;
     const int boxY = thumbY;
     const int boxW = W - 2 * P;
-    const int boxH = kThumbHeight;
+    const int boxH = thumbHeight;
     renderer.drawRoundedRect(boxX, boxY, boxW, boxH, 1, 12, true);
     const int ic = 48;
     const int titleLineH = renderer.getLineHeight(kTitleFontId);
@@ -295,14 +317,15 @@ void AuroraTheme::drawHomeScreen(GfxRenderer& renderer, Rect content, const std:
   // listSelected: 0 = featured card, 1.. = library row; map to the list's own index.
   const int librarySelected = listSelected >= 1 ? listSelected - 1 : -1;
 
-  const int libHeaderY = thumbY + kThumbHeight + kSectionGap;
+  const int libHeaderY = thumbY + thumbHeight + kSectionGap;
   drawSectionLabel(P, libHeaderY, tr(STR_LIBRARY), librarySelected >= 0);
   const int underlineY = libHeaderY + renderer.getLineHeight(kSectionFontId) + 4;
   renderer.drawLine(P, underlineY, W - P - rightInset, underlineY);
 
   const int barTop = content.height - kBottomBarHeight;
   const int listTop = underlineY + 12;
-  const int listHeight = std::max(0, barTop - listTop);
+  const int pagerHeight = BoardConfig::isPicco() ? PiccoTapPager::HEIGHT : 0;
+  const int listHeight = std::max(0, barTop - listTop - pagerHeight);
 
   // Recent-book cards: cover (left) + title / author / read-% (right). No progress bar here
   // (that is the Now Reading affordance). Paginated like the shared list so a selected card
@@ -369,7 +392,9 @@ void AuroraTheme::drawHomeScreen(GfxRenderer& renderer, Rect content, const std:
 
     // Page up/down arrows on the right when the list spans multiple pages
     // (mirrors the shared drawList indicator).
-    if (totalPages > 1) {
+    if (totalPages > 1 && BoardConfig::isPicco()) {
+      PiccoTapPager::draw(renderer, Rect{P, barTop - pagerHeight, W - 2 * P, pagerHeight});
+    } else if (totalPages > 1) {
       constexpr int arrowSize = 6;
       const int centerX = cardX + cardW - 4;
       const int indicatorTop = listTop;
@@ -392,6 +417,234 @@ void AuroraTheme::drawHomeScreen(GfxRenderer& renderer, Rect content, const std:
 }
 
 int AuroraTheme::bottomBarHeight() const { return kBottomBarHeight; }
+
+AuroraTheme::CarouselLayout AuroraTheme::carouselLayout(const GfxRenderer& renderer, const Rect content) {
+  CarouselLayout lay;
+  const int top = content.y + kStatusY + kDividerGap + kCarouselTopGap;
+  lay.barTop = content.y + content.height - kBottomBarHeight;
+  // Beneath the covers: a two-line title, the author, the progress row and the marks.
+  const int textHeight = 2 * renderer.getLineHeight(kTitleFontId) + 4 + renderer.getLineHeight(kBodyFontId) + 10 +
+                         std::max(renderer.getLineHeight(kCaptionFontId), kProgBarHeight) + 12 + kCarouselMark + 10;
+  // As tall as the screen allows, but no wider than half of it: the fan needs the rest.
+  const int available = lay.barTop - top - kCarouselTextGap - textHeight;
+  const int coverHeight = std::max(60, std::min(available, content.width * 3 / 4));
+  const int coverWidth = coverHeight * 2 / 3;
+  lay.center = Rect{content.x + (content.width - coverWidth) / 2, top, coverWidth, coverHeight};
+  lay.nearWidth = coverWidth * 26 / 100;
+  lay.farWidth = coverWidth * 21 / 100;
+  lay.nearTallEdge = coverHeight * 90 / 100;
+  lay.nearShortEdge = coverHeight * 82 / 100;
+  lay.farTallEdge = coverHeight * 84 / 100;
+  lay.farShortEdge = coverHeight * 74 / 100;
+  lay.textTop = top + coverHeight + kCarouselTextGap;
+  return lay;
+}
+
+int AuroraTheme::homeLibraryThumbHeight(const GfxRenderer& renderer) const {
+  if (SETTINGS.homeLibraryStyle != CrossPointSettings::HOME_LIBRARY_CAROUSEL) return 0;
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const int contentH = renderer.getScreenHeight() - (SETTINGS.showFrontButtonHints() ? metrics.buttonHintsHeight : 0);
+  return carouselLayout(renderer, Rect{0, 0, renderer.getScreenWidth(), contentH}).center.height;
+}
+
+namespace {
+// Draws a cover thumbnail squeezed into a trapezoid: `width` columns whose height runs
+// linearly from leftHeight to rightHeight, each centred on the slot's mid-line. This is
+// what makes a side cover look turned away from the reader. False if nothing was drawn.
+bool drawPerspectiveCover(const GfxRenderer& renderer, const std::string& thumbPath, const int x, const int y,
+                          const int width, const int leftHeight, const int rightHeight) {
+  if (renderer.isFontCacheScanning() || width <= 0) return false;
+  HalFile file;
+  if (!Storage.openFileForRead("HOME", thumbPath, file)) return false;
+  bool drawn = false;
+  Bitmap bitmap(file);
+  if (bitmap.parseHeaders() == BmpReaderError::Ok && bitmap.getWidth() > 0 && bitmap.getHeight() > 0) {
+    const int srcW = bitmap.getWidth();
+    const int srcH = bitmap.getHeight();
+    const int maxHeight = std::max(leftHeight, rightHeight);
+    // readNextRow() hands back one 2-bit-per-pixel row; these two buffers are its scratch.
+    auto* outputRow = static_cast<uint8_t*>(malloc((srcW + 3) / 4));
+    auto* rowBytes = static_cast<uint8_t*>(malloc(bitmap.getRowBytes()));
+    if (outputRow && rowBytes) {
+      drawn = true;
+      for (int row = 0; row < srcH; ++row) {
+        if (bitmap.readNextRow(outputRow, rowBytes) != BmpReaderError::Ok) break;
+        const int srcY = bitmap.isTopDown() ? row : srcH - 1 - row;
+        for (int dx = 0; dx < width; ++dx) {
+          const int columnHeight = width == 1 ? leftHeight : leftHeight + (rightHeight - leftHeight) * dx / (width - 1);
+          const int srcX = dx * srcW / width;
+          const uint8_t value = (outputRow[srcX / 4] >> (6 - (srcX * 2) % 8)) & 0x3;
+          if (value == 3) continue;  // white
+          const int columnTop = y + (maxHeight - columnHeight) / 2;
+          for (int dy = srcY * columnHeight / srcH; dy < (srcY + 1) * columnHeight / srcH; ++dy) {
+            renderer.drawPixel(x + dx, columnTop + dy);
+          }
+        }
+      }
+    } else {
+      LOG_ERR("HOME", "OOM: carousel cover row");
+    }
+    free(outputRow);
+    free(rowBytes);
+  }
+  file.close();
+  return drawn;
+}
+
+// A cover fitted inside (x, y, w, h), centred, with a hairline border; a box holding the
+// cover glyph when the book has no thumbnail. The thumbnail is drawn ~1:1 at the height it
+// was generated: drawBitmap's 1-bit downscale fills small covers solid black.
+void drawFittedCover(const GfxRenderer& renderer, const RecentBook& book, const int x, const int y, const int w,
+                     const int h, const int thumbHeight) {
+  if (!book.coverBmpPath.empty()) {
+    HalFile file;
+    if (Storage.openFileForRead("HOME", UITheme::getCoverThumbPath(book.coverBmpPath, thumbHeight), file)) {
+      Bitmap bitmap(file);
+      const bool ok = bitmap.parseHeaders() == BmpReaderError::Ok && bitmap.getWidth() > 0 && bitmap.getHeight() > 0;
+      if (ok) {
+        // drawBitmap anchors top-left and only ever scales down; mirror its fit so the
+        // image is centred in the slot and the border hugs the image.
+        const float scale = std::min(
+            1.0f, std::min(static_cast<float>(w) / bitmap.getWidth(), static_cast<float>(h) / bitmap.getHeight()));
+        const int dw = std::max(1, static_cast<int>(bitmap.getWidth() * scale));
+        const int dh = std::max(1, static_cast<int>(bitmap.getHeight() * scale));
+        const int dx = x + (w - dw) / 2;
+        const int dy = y + (h - dh) / 2;
+        renderer.drawBitmap(bitmap, dx, dy, w, h);
+        renderer.drawRect(dx, dy, dw, dh);
+      }
+      file.close();
+      if (ok) return;
+    }
+  }
+  renderer.fillRect(x, y, w, h, true);
+  const int icon = std::min(kIconSize, std::min(w, h) - 6);
+  if (icon > 0) renderer.drawIcon(CoverIcon, x + (w - icon) / 2, y + (h - icon) / 2, icon);
+  renderer.drawRect(x, y, w, h);
+}
+}  // namespace
+
+void AuroraTheme::drawHomeCarousel(GfxRenderer& renderer, const Rect content, const std::vector<RecentBook>& books,
+                                   const std::vector<std::string>& barLabels, const std::vector<UIIcon>& barIcons,
+                                   const int selected, const int activeTab) const {
+  const auto& metrics = AuroraMetrics::values;
+  const int W = content.width;
+  const int P = metrics.contentSidePadding;
+  const CarouselLayout lay = carouselLayout(renderer, content);
+  const Rect& center = lay.center;
+
+  drawHeaderBar(renderer, content.x, content.y, W, tr(STR_LIBRARY));
+
+  const auto drawCentred = [&](const int fontId, const int y, const std::string& text,
+                               const EpdFontFamily::Style style) {
+    const int textW = renderer.getTextWidth(fontId, text.c_str(), style);
+    renderer.drawText(fontId, content.x + (W - textW) / 2, y, text.c_str(), true, style);
+  };
+
+  const int count = static_cast<int>(books.size());
+  if (count == 0) {
+    // Nothing to show yet: an outlined slot where the cover would be, and where to go.
+    renderer.drawRoundedRect(center.x, center.y, center.width, center.height, 1, 12, true);
+    constexpr int icon = 48;
+    renderer.drawIcon(CoverIcon, center.x + (center.width - icon) / 2, center.y + (center.height - icon) / 2, icon);
+    drawCentred(kTitleFontId, lay.textTop, tr(STR_NO_OPEN_BOOK), EpdFontFamily::BOLD);
+    drawCentred(kCaptionFontId, lay.textTop + renderer.getLineHeight(kTitleFontId) + 6, tr(STR_HOME_EMPTY_HINT),
+                EpdFontFamily::REGULAR);
+    drawBottomBar(renderer, Rect{0, lay.barTop, W, kBottomBarHeight}, barLabels, barIcons, activeTab);
+    return;
+  }
+  const int current = std::clamp(selected, 0, count - 1);
+
+  // A side cover: a trapezoid in a white box, outlined along all four edges.
+  const auto drawSide = [&](const int bookIndex, const int x, const int width, const int leftHeight,
+                            const int rightHeight) {
+    const int maxHeight = std::max(leftHeight, rightHeight);
+    const int y = center.y + (center.height - maxHeight) / 2;
+    const int right = x + width - 1;
+    const int leftTop = y + (maxHeight - leftHeight) / 2;
+    const int rightTop = y + (maxHeight - rightHeight) / 2;
+    renderer.fillRect(x, y, width, maxHeight, false);
+    const RecentBook& book = books[bookIndex];
+    if (!book.coverBmpPath.empty()) {
+      drawPerspectiveCover(renderer, UITheme::getCoverThumbPath(book.coverBmpPath, center.height), x, y, width,
+                           leftHeight, rightHeight);
+    }
+    renderer.drawLine(x, leftTop, right, rightTop, 2, true);
+    renderer.drawLine(x, leftTop + leftHeight - 1, right, rightTop + rightHeight - 1, 2, true);
+    renderer.fillRect(x, leftTop, 2, leftHeight, true);
+    renderer.fillRect(right - 1, rightTop, 2, rightHeight, true);
+  };
+
+  // The strip wraps around, so the neighbours are taken modulo the book count; each
+  // slot appears only once there is a distinct book to put in it. Back to front: the
+  // outer pair, the inner pair, then the centre cover over a white ring.
+  const int nearLeftX = center.x - lay.nearWidth + kCarouselOverlap;
+  const int nearRightX = center.x + center.width - kCarouselOverlap;
+  const int farLeftX = std::max(content.x, nearLeftX - lay.farWidth + kCarouselOverlap);
+  const int farRightX = std::min(content.x + W - lay.farWidth, nearRightX + lay.nearWidth - kCarouselOverlap);
+  if (count >= 5) drawSide((current + count - 2) % count, farLeftX, lay.farWidth, lay.farTallEdge, lay.farShortEdge);
+  if (count >= 4) drawSide((current + 2) % count, farRightX, lay.farWidth, lay.farShortEdge, lay.farTallEdge);
+  if (count >= 2) {
+    drawSide((current + count - 1) % count, nearLeftX, lay.nearWidth, lay.nearTallEdge, lay.nearShortEdge);
+  }
+  if (count >= 3) drawSide((current + 1) % count, nearRightX, lay.nearWidth, lay.nearShortEdge, lay.nearTallEdge);
+
+  renderer.fillRect(center.x - kCarouselRing, center.y - kCarouselRing, center.width + 2 * kCarouselRing,
+                    center.height + 2 * kCarouselRing, false);
+  drawFittedCover(renderer, books[current], center.x, center.y, center.width, center.height, center.height);
+  renderer.drawRoundedRect(center.x - 2, center.y - 2, center.width + 4, center.height + 4, 3, kCarouselCoverRadius,
+                           true);
+
+  // The selected book: title (two lines reserved, so the rows below never move),
+  // author, then a progress bar as wide as the cover with the percentage beside it.
+  const RecentBook& book = books[current];
+  const int titleLineH = renderer.getLineHeight(kTitleFontId);
+  const auto titleLines = renderer.wrappedText(kTitleFontId, book.title.c_str(), W - 2 * P, 2, EpdFontFamily::BOLD);
+  int y = lay.textTop + (2 - static_cast<int>(titleLines.size())) * titleLineH / 2;
+  for (const auto& line : titleLines) {
+    drawCentred(kTitleFontId, y, line, EpdFontFamily::BOLD);
+    y += titleLineH;
+  }
+  y = lay.textTop + 2 * titleLineH + 4;
+  if (!book.author.empty()) {
+    drawCentred(kBodyFontId, y, renderer.truncatedText(kBodyFontId, book.author.c_str(), W - 2 * P),
+                EpdFontFamily::REGULAR);
+  }
+  y += renderer.getLineHeight(kBodyFontId) + 10;
+
+  const int captionH = renderer.getLineHeight(kCaptionFontId);
+  const int rowH = std::max(captionH, kProgBarHeight);
+  if (book.progressPercent != RecentBook::kProgressUnknown) {
+    const int percent = std::min<int>(100, book.progressPercent);
+    const std::string label = std::to_string(percent) + "%";
+    const int labelW = renderer.getTextWidth(kCaptionFontId, label.c_str(), EpdFontFamily::BOLD);
+    const int barW = std::max(40, center.width - labelW - 8);
+    const int barX = content.x + (W - barW - 8 - labelW) / 2;
+    const int barY = y + (rowH - kProgBarHeight) / 2;
+    renderer.drawRect(barX, barY, barW, kProgBarHeight);
+    const int fillW = (barW - 4) * percent / 100;
+    if (fillW > 0) renderer.fillRect(barX + 2, barY + 2, fillW, kProgBarHeight - 4, true);
+    renderer.drawText(kCaptionFontId, barX + barW + 8, y + (rowH - captionH) / 2, label.c_str(), true,
+                      EpdFontFamily::BOLD);
+  }
+  y += rowH + 12;
+
+  // Position marks: one per book, the current one filled.
+  if (count > 1) {
+    const int marksW = count * kCarouselMark + (count - 1) * kCarouselMarkGap;
+    int markX = content.x + (W - marksW) / 2;
+    for (int i = 0; i < count; ++i) {
+      if (i == current) {
+        renderer.fillRect(markX, y, kCarouselMark, kCarouselMark, true);
+      } else {
+        renderer.drawRect(markX, y, kCarouselMark, kCarouselMark);
+      }
+      markX += kCarouselMark + kCarouselMarkGap;
+    }
+  }
+
+  drawBottomBar(renderer, Rect{0, lay.barTop, W, kBottomBarHeight}, barLabels, barIcons, activeTab);
+}
 
 void AuroraTheme::drawBottomBar(GfxRenderer& renderer, Rect barRect, const std::vector<std::string>& /*labels*/,
                                 const std::vector<UIIcon>& icons, int activeTab) const {
@@ -618,17 +871,33 @@ int AuroraTheme::settingsItemAt(const GfxRenderer& renderer, Rect content, const
 }
 
 void AuroraTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* title, const char* subtitle,
-                             bool /*backButton*/) const {
-  // No arrow button here, so no stale tap rect from a previous theme's header.
-  HeaderBackTapTarget::clear();
+                             const bool backButton) const {
   const auto& m = AuroraMetrics::values;
   const int P = m.contentSidePadding;
+  const int top = rect.y - m.topPadding;
+  int titleInset = 0;
+  if (BoardConfig::isPicco() && backButton && title != nullptr) {
+    constexpr int buttonSize = 34;
+    constexpr char prefix[] = "‹ ";
+    if (std::strncmp(title, prefix, sizeof(prefix) - 1) == 0) title += sizeof(prefix) - 1;
+    const int x = rect.x + P;
+    const int y = top + (kStatusY + kDividerGap - buttonSize) / 2;
+    const int centerX = x + buttonSize / 2;
+    const int centerY = y + buttonSize / 2;
+    renderer.drawRoundedRect(x, y, buttonSize, buttonSize, 1, 8, true);
+    renderer.drawLine(centerX + 3, centerY - 6, centerX - 3, centerY, 2, true);
+    renderer.drawLine(centerX - 3, centerY, centerX + 3, centerY + 6, 2, true);
+    HeaderBackTapTarget::set(x, y, buttonSize, buttonSize);
+    titleInset = buttonSize + 10;
+  } else {
+    HeaderBackTapTarget::clear();
+  }
 
   // Route through the shared status bar so the title, battery and divider match the
   // home/settings screens exactly. Callers pass rect.y = topPadding, so the band
   // top is rect.y - topPadding (the screen top), giving the same divider position
   // and inset length as every other page.
-  const int dividerY = drawHeaderBar(renderer, rect.x, rect.y - m.topPadding, rect.width, title);
+  const int dividerY = drawHeaderBar(renderer, rect.x, top, rect.width, title, titleInset);
 
   // Optional subtitle (rare): small, right-aligned just under the divider.
   if (subtitle != nullptr) {
@@ -1007,16 +1276,30 @@ HomeHitLayout AuroraTheme::homeHitLayout(const GfxRenderer& renderer) const {
   HomeHitLayout hit;
   const int dividerY = kStatusY + kDividerGap;
   const int thumbY = dividerY + 12;
+  const bool compactPicco = BoardConfig::isPicco() && renderer.getScreenWidth() > renderer.getScreenHeight();
+  const int thumbHeight = compactPicco ? 128 : kThumbHeight;
   hit.featuredTop = thumbY - 6;
-  hit.featuredBottom = thumbY + kThumbHeight + 6;
-  const int libHeaderY = thumbY + kThumbHeight + kSectionGap;
+  hit.featuredBottom = thumbY + thumbHeight + 6;
+  const int libHeaderY = thumbY + thumbHeight + kSectionGap;
   const int underlineY = libHeaderY + renderer.getLineHeight(kSectionFontId) + 4;
   hit.listTop = underlineY + 12;
   hit.barTop = contentH - kBottomBarHeight;
   hit.cardStride = kCardHeight + kCardGap;
   hit.cardHeight = kCardHeight;
-  const int listHeight = std::max(0, hit.barTop - hit.listTop);
+  const int pagerHeight = BoardConfig::isPicco() ? PiccoTapPager::HEIGHT : 0;
+  const int listHeight = std::max(0, hit.barTop - hit.listTop - pagerHeight);
   hit.pageItems = hit.cardStride > 0 ? std::max(1, (listHeight + kCardGap) / hit.cardStride) : 0;
+  if (SETTINGS.homeLibraryStyle == CrossPointSettings::HOME_LIBRARY_CAROUSEL) {
+    // The carousel owns the screen above the tab bar: no featured card, no list.
+    const CarouselLayout lay = carouselLayout(renderer, Rect{0, 0, renderer.getScreenWidth(), contentH});
+    hit.carousel = true;
+    hit.featuredTop = hit.featuredBottom = 0;
+    hit.listTop = lay.center.y;
+    hit.stripBottom = lay.center.y + lay.center.height;
+    hit.coverLeft = lay.center.x;
+    hit.coverWidth = lay.center.width;
+    hit.pageItems = 0;
+  }
   hit.valid = true;
   return hit;
 }

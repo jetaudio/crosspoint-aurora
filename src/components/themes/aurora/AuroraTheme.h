@@ -74,6 +74,8 @@ class AuroraTheme : public BaseTheme {
   // Tap-target geometry mirroring drawHomeScreen / drawReaderToolbar /
   // drawReaderPanel — keep in sync with those draw functions.
   HomeHitLayout homeHitLayout(const GfxRenderer& renderer) const override;
+  // Library covers are generated at the size the active library style draws them.
+  int homeLibraryThumbHeight(const GfxRenderer& renderer) const override;
   int settingsItemAt(const GfxRenderer& renderer, Rect content, const std::vector<SettingsListItem>& items, int x,
                      int y) const override;
   ReaderToolbarHit readerToolbarHitAreas(const GfxRenderer& renderer) const override;
@@ -103,6 +105,26 @@ class AuroraTheme : public BaseTheme {
   void drawSideButtonHints(const GfxRenderer& renderer, const char* topBtn, const char* bottomBtn) const override;
 
  private:
+  // Geometry of the carousel home: one large centred cover with up to two covers
+  // fanned out in perspective on either side, and the selected book's details
+  // beneath. Shared by the draw, the tap targets and thumbnail generation so all
+  // three agree on the cover size.
+  struct CarouselLayout {
+    Rect center = Rect();  // the centred cover's slot (2:3)
+    int nearWidth = 0;     // side covers: the pair next to the centre, then the outer pair
+    int farWidth = 0;
+    int nearTallEdge = 0;  // a side cover's two vertical edges differ in height
+    int nearShortEdge = 0;
+    int farTallEdge = 0;
+    int farShortEdge = 0;
+    int textTop = 0;  // title block under the covers
+    int barTop = 0;   // bottom tab bar top edge
+  };
+  static CarouselLayout carouselLayout(const GfxRenderer& renderer, Rect content);
+  void drawHomeCarousel(GfxRenderer& renderer, Rect content, const std::vector<RecentBook>& books,
+                        const std::vector<std::string>& barLabels, const std::vector<UIIcon>& barIcons, int selected,
+                        int activeTab) const;
+
   // Draws the shared Aurora status bar — page title (left, bold), optional clock
   // (X3 only), battery (right) and the divider rule beneath — into the band whose
   // top edge is `top`, spanning [x, x + width). The title sits kStatusY below the
@@ -110,5 +132,6 @@ class AuroraTheme : public BaseTheme {
   // padding. Returns the divider's Y so callers can lay out the page body below it.
   // Every page (home, settings, file browser, recent books, ...) routes through
   // this so the separator's length and spacing are identical across screens.
-  int drawHeaderBar(const GfxRenderer& renderer, int x, int top, int width, const char* title) const;
+  int drawHeaderBar(const GfxRenderer& renderer, int x, int top, int width, const char* title,
+                    int titleInset = 0) const;
 };

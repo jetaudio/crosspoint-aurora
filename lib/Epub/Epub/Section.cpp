@@ -88,7 +88,11 @@ namespace {
 // v74: TrueType advances defer rounding until pixel placement.
 // v75: Headings are not hyphenated.
 // v76: Aurora also persists its chapter-opening drop caps.
-constexpr uint8_t SECTION_FILE_VERSION = 76;
+// v77: Drop caps leave out leading punctuation their face has no glyph for.
+// v78: An inline element styled `display: block` starts and ends its own line.
+// v79: A heading split that way sits one line higher.
+// v80: ...and keeps its bottom margin, so it stands clear of the first paragraph.
+constexpr uint8_t SECTION_FILE_VERSION = 81;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects
@@ -106,12 +110,11 @@ constexpr uint8_t SECTION_FILE_INCOMPLETE_VERSION = 0;
 // only fails (noisily, via the block-decode error path) when a page is loaded.
 // Derived so the pairing can't be forgotten: 0xFE for v28, 0xFD for v29, ...
 constexpr uint8_t SECTION_FILE_PARTIAL_VERSION = 0xFE - (SECTION_FILE_VERSION - 28);
-constexpr uint32_t HEADER_SIZE = sizeof(uint8_t) + sizeof(int) + sizeof(float) + sizeof(bool) + sizeof(uint8_t) +
-                                 sizeof(uint16_t) + sizeof(uint16_t) + sizeof(uint16_t) + sizeof(bool) + sizeof(bool) +
-                                 sizeof(uint8_t) + sizeof(bool) + sizeof(bool) + sizeof(bool) + sizeof(int) +
-                                 sizeof(uint8_t) /* paragraphIndentSpaces */ +
-                                 sizeof(int8_t) + sizeof(uint8_t) + sizeof(uint32_t) + sizeof(uint32_t) +
-                                 sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t);
+constexpr uint32_t HEADER_SIZE =
+    sizeof(uint8_t) + sizeof(int) + sizeof(float) + sizeof(bool) + sizeof(uint8_t) + sizeof(uint16_t) +
+    sizeof(uint16_t) + sizeof(uint16_t) + sizeof(bool) + sizeof(bool) + sizeof(uint8_t) + sizeof(bool) + sizeof(bool) +
+    sizeof(bool) + sizeof(int) + sizeof(uint8_t) /* paragraphIndentSpaces */ + sizeof(int8_t) + sizeof(uint8_t) +
+    sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t);
 // startBuild() drops the rebuildable font caches only below this headroom. The default heap
 // includes PSRAM where present, so PSRAM boards keep their caches across chapter builds.
 constexpr size_t BUILD_FONT_RELEASE_MIN_FREE = 96 * 1024;
@@ -247,14 +250,13 @@ void Section::writeSectionFileHeader(const ReaderRenderSpec& spec) {
   }
   static_assert(HEADER_SIZE == sizeof(SECTION_FILE_VERSION) + sizeof(spec.fontId) + sizeof(spec.lineCompression) +
                                    sizeof(spec.extraParagraphSpacing) + sizeof(spec.paragraphIndentSpaces) +
-                                   sizeof(spec.paragraphAlignment) +
-                                   sizeof(spec.viewportWidth) + sizeof(spec.viewportHeight) + sizeof(pageCount) +
-                                   sizeof(spec.hyphenationEnabled) + sizeof(spec.embeddedStyle) +
-                                   sizeof(spec.imageRendering) + sizeof(spec.focusReadingEnabled) +
-                                   sizeof(spec.dropCapsEnabled) + sizeof(spec.smallCapsFirstLine) +
-                                   sizeof(renderer.getDropCapFontId()) + sizeof(spec.characterSpacing) +
-                                   sizeof(spec.wordSpacingPercent) + sizeof(uint32_t) + sizeof(uint32_t) +
-                                   sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t),
+                                   sizeof(spec.paragraphAlignment) + sizeof(spec.viewportWidth) +
+                                   sizeof(spec.viewportHeight) + sizeof(pageCount) + sizeof(spec.hyphenationEnabled) +
+                                   sizeof(spec.embeddedStyle) + sizeof(spec.imageRendering) +
+                                   sizeof(spec.focusReadingEnabled) + sizeof(spec.dropCapCacheKey()) +
+                                   sizeof(spec.smallCapsFirstLine) + sizeof(renderer.getDropCapFontId()) +
+                                   sizeof(spec.characterSpacing) + sizeof(spec.wordSpacingPercent) + sizeof(uint32_t) +
+                                   sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t),
                 "Header size mismatch");
   // Written as the incomplete sentinel; finalizeBuild() patches it to
   // SECTION_FILE_VERSION as the last step, committing the file.
@@ -270,7 +272,7 @@ void Section::writeSectionFileHeader(const ReaderRenderSpec& spec) {
   serialization::writePod(file, spec.embeddedStyle);
   serialization::writePod(file, spec.imageRendering);
   serialization::writePod(file, spec.focusReadingEnabled);
-  serialization::writePod(file, spec.dropCapsEnabled);
+  serialization::writePod(file, spec.dropCapCacheKey());
   serialization::writePod(file, spec.smallCapsFirstLine);
   // The active drop-cap face id (0 when none loaded / drop caps off). Keys the cache so a
   // drop-cap-font (or -size) change re-paginates, since the cap's wrap inset was measured
@@ -315,7 +317,7 @@ bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
     bool fileEmbeddedStyle;
     uint8_t fileImageRendering;
     bool fileFocusReadingEnabled;
-    bool fileDropCapsEnabled;
+    uint8_t fileDropCapKey;
     bool fileSmallCapsFirstLine;
     int fileDropCapFontId;
     int8_t fileCharacterSpacing;
@@ -331,7 +333,7 @@ bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
     serialization::readPod(file, fileEmbeddedStyle);
     serialization::readPod(file, fileImageRendering);
     serialization::readPod(file, fileFocusReadingEnabled);
-    serialization::readPod(file, fileDropCapsEnabled);
+    serialization::readPod(file, fileDropCapKey);
     serialization::readPod(file, fileSmallCapsFirstLine);
     serialization::readPod(file, fileDropCapFontId);
     serialization::readPod(file, fileCharacterSpacing);
@@ -343,7 +345,7 @@ bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
         spec.viewportWidth != fileViewportWidth || spec.viewportHeight != fileViewportHeight ||
         spec.hyphenationEnabled != fileHyphenationEnabled || spec.embeddedStyle != fileEmbeddedStyle ||
         spec.imageRendering != fileImageRendering || spec.focusReadingEnabled != fileFocusReadingEnabled ||
-        spec.dropCapsEnabled != fileDropCapsEnabled || spec.smallCapsFirstLine != fileSmallCapsFirstLine ||
+        spec.dropCapCacheKey() != fileDropCapKey || spec.smallCapsFirstLine != fileSmallCapsFirstLine ||
         renderer.getDropCapFontId() != fileDropCapFontId || spec.characterSpacing != fileCharacterSpacing ||
         spec.wordSpacingPercent != fileWordSpacingPercent) {
       file.close();
@@ -560,7 +562,7 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
             {this->onPageComplete(std::move(page)), paragraphIndex, listItemIndex, visibleTextOffset});
       },
       spec.embeddedStyle, ctxPtr->contentBase, ctxPtr->imageBasePath, spec.imageRendering, std::move(tocAnchors),
-      popupFn, ctxPtr->cssParser, spec.dropCapsEnabled, spec.smallCapsFirstLine);
+      popupFn, ctxPtr->cssParser, spec.dropCapsEnabled, spec.smallCapsFirstLine, spec.dropCapLines);
   if (!ctx->parser) {
     LOG_ERR("SCT", "OOM: ChapterHtmlSlimParser");
     if (ctx->cssParser) ctx->cssParser->clear();

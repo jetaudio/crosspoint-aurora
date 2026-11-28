@@ -24,6 +24,9 @@ struct DropCapSpec {
   uint8_t scale;               // integer upscale of the glyph bitmaps (1 = use dedicated face)
   uint16_t insetWidth;         // horizontal space reserved to the left of the inset lines
   uint8_t lineSpan;            // number of leading lines that wrap around the cap
+  // Leading codepoints to pull out of the paragraph. 0 = as many as `text` holds; larger when
+  // the paragraph opens with punctuation the cap face cannot draw, which is then left out.
+  uint8_t stripCodepoints = 0;
 };
 
 class ParsedText {

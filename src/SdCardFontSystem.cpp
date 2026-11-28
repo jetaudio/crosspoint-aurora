@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <iterator>
 
 #include "CrossPointSettings.h"
@@ -29,7 +30,7 @@ int computeTtfFontId(const char* familyName, uint8_t pointSize) {
   }
   hash ^= pointSize;
   hash *= 16777619u;
-  hash ^= 0x54544600u;  // "TTF\0" salt to avoid colliding with cpfont ids
+  hash ^= 0x54544600u;  // "TTF\0" salt, kept so ids cached in section files stay valid
   const int id = static_cast<int>(hash);
   return id != 0 ? id : 1;
 }
@@ -55,10 +56,10 @@ void snapFontPointSizeTo(const uint8_t availablePointSize) {
   SETTINGS.saveToFile();
 }
 
-// Built-in UI fonts and their physical point sizes (at 150 DPI, matching the
-// SD-font converter). Each is paired with a same-size SD fallback so UI text
-// in scripts the built-ins lack (CJK, Greek, Cyrillic, ...) matches the
-// surrounding Latin. See SdCardFontSystem::setupUiFallbacks.
+// Built-in UI fonts and their physical point sizes (at 150 DPI). Each is
+// paired with a same-size SD fallback so UI text in scripts the built-ins lack
+// (CJK, Greek, Cyrillic, ...) matches the surrounding Latin. See
+// SdCardFontSystem::setupTtfUiFallbacks.
 struct UiFontSize {
   int fontId;
   uint8_t pointSize;
@@ -72,10 +73,16 @@ constexpr UiFontSize kUiFontSizes[] = {
 }  // namespace
 
 void SdCardFontSystem::begin(GfxRenderer& renderer) {
+#if FREEINK_DEVICE_PICCO
+  // Give a blank card somewhere obvious to copy fonts to -- unless the fonts
+  // already live in the hidden folder.
+  if (Storage.ready() && !Storage.exists(SdCardFontRegistry::FONTS_DIR_VISIBLE) &&
+      !Storage.exists(SdCardFontRegistry::FONTS_DIR_HIDDEN)) {
+    Storage.mkdir(SdCardFontRegistry::FONTS_DIR_VISIBLE);
+  }
+#endif
   registry_.discover();
-  dropCapRegistry_.discoverDropCaps();
   renderer_ = &renderer;
-  cpfontVariants_.reserve(MAX_CPFONT_VARIANTS);
 #if CROSSPOINT_VECTOR_FONTS
   ttfVariants_.reserve(MAX_TTF_VARIANTS);
   if (auto* fcm = renderer.getFontCacheManager()) {
@@ -102,237 +109,80 @@ void SdCardFontSystem::begin(GfxRenderer& renderer) {
   };
   SETTINGS.sdFontResolverCtx = this;
 
-  // If user has a saved SD font selection, load it
-  if (SETTINGS.sdFontFamilyName[0] != '\0') {
-    const auto* family = registry_.findFamily(SETTINGS.sdFontFamilyName);
-    if (family) {
-#if CROSSPOINT_VECTOR_FONTS
-      if (family->vector) {
-        // Vector (.ttf/.otf) families load through the FreeInkFont path; the
-        // .cpfont manager below rejects them ("Invalid magic bytes") and would
-        // wipe the user's selection on every boot. loadTtfFamily keeps the
-        // selection on transient failures and registers UI fallbacks itself.
-        loadTtfFamily(*family, renderer, /*registryWasDirty=*/false);
-      } else
-#endif
-          if (manager_.loadFamily(*family, renderer, SETTINGS.fontPointSize)) {
-        snapFontPointSizeTo(manager_.currentPointSize());
-        setupUiFallbacks(renderer);
-        LOG_DBG("SDFS", "Loaded SD card font family: %s", SETTINGS.sdFontFamilyName);
-      } else {
-        LOG_ERR("SDFS", "Failed to load SD font family: %s (clearing)", SETTINGS.sdFontFamilyName);
-        SETTINGS.clearSdFontFamily();
-      }
-    } else {
-      LOG_DBG("SDFS", "SD font family not found on card: %s (clearing)", SETTINGS.sdFontFamilyName);
-      SETTINGS.clearSdFontFamily();
-    }
-  }
-
-  ensureDropCapLoaded(renderer);
-
+  ensureLoaded(renderer);
   LOG_DBG("SDFS", "SD font system ready (%d families discovered)", registry_.getFamilyCount());
 }
 
 void SdCardFontSystem::ensureDropCapLoaded(GfxRenderer& renderer) {
-  // The drop-cap face is the user-selected font from the standalone /.dropcap
-  // registry (SETTINGS.dropCapFontName), independent of the reader font. When
-  // drop caps are off or no font is selected, load nothing (id 0) and the reader
-  // integer-scales the body glyph instead.
-  const char* name = (SETTINGS.dropCapsEnabled && SETTINGS.dropCapFontName[0] != '\0') ? SETTINGS.dropCapFontName : "";
+  // The drop-cap face is the user-selected family (SETTINGS.dropCapFontName),
+  // independent of the reader font; without one, the reader family supplies it.
+  // When drop caps are off, load nothing (id 0) and the reader integer-scales
+  // the body glyph instead.
+  const char* name = SETTINGS.dropCapsEnabled ? SETTINGS.dropCapFontName : "";
+  if (SETTINGS.dropCapsEnabled && !registry_.findFamily(name)) name = SETTINGS.sdFontFamilyName;
   loadDropCapFamily(renderer, name);
 }
 
 int SdCardFontSystem::loadDropCapFamily(GfxRenderer& renderer, const char* name) {
-  const SdCardFontFamilyInfo* family = (name && name[0] != '\0') ? dropCapRegistry_.findFamily(name) : nullptr;
-  if (!family || family->files.empty()) {
-    if (!dropCapManager_.currentFamilyName().empty()) {
-      dropCapManager_.unloadAll(renderer);
-    }
-    renderer.setDropCapFontId(0);
-    return 0;
-  }
-
-  // Drop-cap faces are large (e.g. 60-76pt), so map the reader's size enum
-  // ordinally onto the family's available sizes rather than by nearest reading
-  // size (which would always collapse to the smallest face). Develop tracks the
-  // reader size as a point size, so derive the ordinal from its position among
-  // the reader's available point sizes.
-  const auto readerSizes = readerFontPointSizes(&registry_, SETTINGS.sdFontFamilyName);
-  const uint8_t curReaderPt = snapToNearestPointSize(readerSizes, SETTINGS.fontPointSize);
-  uint8_t sizeEnum = 0;
-  for (size_t i = 0; i < readerSizes.size(); ++i) {
-    if (readerSizes[i] == curReaderPt) {
-      sizeEnum = static_cast<uint8_t>(i);
-      break;
-    }
-  }
-  const auto sizes = family->availableSizes();  // ascending
-  uint8_t idx = sizeEnum;
-  if (idx >= sizes.size()) idx = sizes.empty() ? 0 : static_cast<uint8_t>(sizes.size() - 1);
-  const uint8_t wantedPt = sizes.empty() ? 0 : sizes[idx];
-
-  // Already loaded for this family at the right size — just (re)publish the id.
-  if (dropCapManager_.currentFamilyName() == family->name && wantedPt == dropCapManager_.currentPointSize()) {
-    const int id = dropCapManager_.getFontId(family->name);
-    renderer.setDropCapFontId(id);
-    return id;
-  }
-
-  if (dropCapManager_.loadFamily(*family, renderer, wantedPt)) {
-    const int id = dropCapManager_.getFontId(family->name);
-    renderer.setDropCapFontId(id);
-    LOG_DBG("SDFS", "Loaded drop-cap face %s (pt %u)", family->name.c_str(), dropCapManager_.currentPointSize());
-    return id;
-  }
+#if CROSSPOINT_VECTOR_FONTS
+  return loadTtfDropCap(renderer, name);
+#else
+  (void)name;
   renderer.setDropCapFontId(0);
-  LOG_ERR("SDFS", "Failed to load drop-cap face %s", name);
   return 0;
+#endif
 }
 
 void SdCardFontSystem::ensureLoaded(GfxRenderer& renderer) {
   // If the web server (or another task) installed/deleted fonts, re-discover.
   // Track whether we just re-discovered so we can force a reload below even
-  // when the wanted family/size still maps to the same point size — the file
-  // contents on disk may have changed (e.g. user re-uploaded a new build).
+  // when the wanted family/size is unchanged — the file contents on disk may
+  // have changed (e.g. user re-uploaded a new file).
   const bool registryWasDirty = registryDirty_.exchange(false, std::memory_order_acquire);
   if (registryWasDirty) {
     LOG_DBG("SDFS", "Registry dirty — re-discovering fonts");
     registry_.discover();
-    dropCapRegistry_.discoverDropCaps();
   }
-
-  // Keep the drop-cap face in step regardless of which body font is selected.
-  // Done before the body-font early-returns below so it always runs.
-  ensureDropCapLoaded(renderer);
-
-  const char* wantedFamily = SETTINGS.sdFontFamilyName;
+  const bool fontSourcesDirty = fontSourcesDirty_.exchange(false, std::memory_order_acquire) || registryWasDirty;
 
 #if CROSSPOINT_VECTOR_FONTS
-  // Vector (.ttf/.otf) family selected: route through the FreeInkFont path and
-  // drop any pre-rasterized (.cpfont) font that was loaded.
-  if (wantedFamily[0] != '\0') {
-    const auto* wantedFam = registry_.findFamily(wantedFamily);
-    if (wantedFam && wantedFam->vector) {
-      if (!manager_.currentFamilyName().empty()) unloadCpfonts(renderer);
-      loadTtfFamily(*wantedFam, renderer, registryWasDirty);
-      return;
+  // The drop-cap face keeps its own file open: drop it before the files change.
+  if (fontSourcesDirty) loadTtfDropCap(renderer, "");
+  const auto* selected = registry_.findFamily(SETTINGS.sdFontFamilyName);
+  if (selected) {
+    loadTtfFamily(*selected, renderer, fontSourcesDirty);
+  } else {
+    unloadTtf(renderer);
+  }
+#if FREEINK_DEVICE_PICCO
+  // The Picco has no built-in reader face: fall back to any installed family.
+  if (!hasReaderTtf()) {
+    for (const auto& family : registry_.getFamilies()) {
+      if (&family == selected) continue;
+      loadTtfFamily(family, renderer, false);
+      if (hasReaderTtf()) {
+        snprintf(SETTINGS.sdFontFamilyName, sizeof(SETTINGS.sdFontFamilyName), "%s", family.name.c_str());
+        break;
+      }
     }
   }
-  // Not on a vector family — ensure any previously-loaded TTF font is released
-  // before the pre-rasterized/built-in path below takes over.
-  if (!ttfFamily_.empty()) unloadTtf(renderer);
-#endif
-
-  const std::string& currentFamily = manager_.currentFamilyName();
-
-  if (wantedFamily[0] == '\0') {
-    if (!currentFamily.empty()) {
-      unloadCpfonts(renderer);
+#else
+  if (!selected) {
+    if (SETTINGS.sdFontFamilyName[0] != '\0') {
+      LOG_DBG("SDFS", "SD font family not found: %s (clearing)", SETTINGS.sdFontFamilyName);
+      SETTINGS.clearSdFontFamily();
     }
     // Back on a built-in family, which exists only at BUILTIN_READER_POINT_SIZES:
     // a size inherited from an SD family has to come back into that set.
     snapFontPointSizeTo(snapToNearestPointSize(BUILTIN_READER_POINT_SIZES, std::size(BUILTIN_READER_POINT_SIZES),
                                                SETTINGS.fontPointSize));
-    return;
   }
-
-  // Reload if family changed OR if the user-selected size maps to a
-  // different file than what's currently loaded OR if the registry was
-  // just rediscovered (file may have been replaced on disk).
-  bool familyMatches = (currentFamily == wantedFamily);
-  if (familyMatches) {
-    const auto* family = registry_.findFamily(wantedFamily);
-    if (!family) {
-      LOG_DBG("SDFS", "SD font family disappeared: %s (clearing)", wantedFamily);
-      unloadCpfonts(renderer);
-      SETTINGS.clearSdFontFamily();
-      return;
-    }
-    const auto* selected = family->findNearestSize(SETTINGS.fontPointSize);
-    const uint8_t wantedPt = selected ? selected->pointSize : 0;
-    // Snap before the early return: the wanted size can already be loaded while
-    // the setting still names a size this family does not ship.
-    snapFontPointSizeTo(wantedPt);
-    if (!registryWasDirty && wantedPt == manager_.currentPointSize()) return;
-    LOG_DBG("SDFS", "Reloading %s: size %u -> %u%s", wantedFamily, manager_.currentPointSize(), wantedPt,
-            registryWasDirty ? " [registry dirty]" : "");
-  }
-
-  if (!currentFamily.empty()) {
-    unloadCpfonts(renderer);
-  }
-
-  const auto* family = registry_.findFamily(wantedFamily);
-  if (family) {
-    if (manager_.loadFamily(*family, renderer, SETTINGS.fontPointSize)) {
-      snapFontPointSizeTo(manager_.currentPointSize());
-      setupUiFallbacks(renderer);
-      LOG_DBG("SDFS", "Loaded SD font family: %s", wantedFamily);
-    } else {
-      LOG_ERR("SDFS", "Failed to load SD font family: %s (clearing)", wantedFamily);
-      SETTINGS.clearSdFontFamily();
-    }
-  } else {
-    LOG_DBG("SDFS", "SD font family not found: %s (clearing)", wantedFamily);
-    SETTINGS.clearSdFontFamily();
-  }
-}
-
-void SdCardFontSystem::setupUiFallbacks(GfxRenderer& renderer) {
-  const std::string& familyName = manager_.currentFamilyName();
-  if (familyName.empty()) return;  // no SD family loaded — nothing to fall back to
-
-  const auto* family = registry_.findFamily(familyName);
-  if (!family) return;
-
-  // Probe the already-loaded reader-size font before paying for the UI sizes:
-  // resolveTextFontId only redirects on codepoints the built-in UI fonts lack,
-  // so a family with no coverage beyond theirs can never act as a fallback and
-  // its UI sizes would be dead weight in RAM.
-  const auto readerIt = renderer.getFontMap().find(manager_.getFontId(familyName));
-  if (readerIt == renderer.getFontMap().end()) return;
-  // One representative codepoint per script the built-in fonts may lack,
-  // matching the non-Latin interval presets the SD-font converter ships
-  // (docs/sd-card-fonts.md).
-  static constexpr uint32_t kFallbackProbes[] = {
-      0x4E00,  // CJK Unified Ideographs (Han)
-      0x3042,  // Hiragana
-      0x30A2,  // Katakana
-      0xAC00,  // Hangul Syllables
-      0x03B1,  // Greek
-      0x0430,  // Cyrillic
-      0x05D0,  // Hebrew
-      0x0627,  // Arabic
-      0x0531,  // Armenian
-      0x10D0,  // Georgian
-      0x1200,  // Ethiopic
-      0x13A0,  // Cherokee
-      0x2D30,  // Tifinagh
-      0x0259,  // IPA Extensions (ə)
-  };
-  bool hasFallbackScript = false;
-  for (const uint32_t cp : kFallbackProbes) {
-    if (readerIt->second.hasCodepoint(cp)) {
-      hasFallbackScript = true;
-      break;
-    }
-  }
-  if (!hasFallbackScript) {
-    LOG_DBG("SDFS", "%s has no fallback-script coverage - skipping UI fallback sizes", familyName.c_str());
-    return;
-  }
-
-  for (const auto& ui : kUiFontSizes) {
-    // Use the persisted CSS variant id so UI and reader text share one prewarm set.
-    const int id = variantFontId(manager_.getFontId(familyName), ui.pointSize);
-    const int sdFontId = manager_.loadFamilyExtraSize(*family, renderer, ui.pointSize, id);
-    if (sdFontId != 0) {
-      renderer.setFallbackFont(ui.fontId, sdFontId);
-    } else {
-      LOG_DBG("SDFS", "No %u pt SD glyphs for UI fallback in %s", ui.pointSize, familyName.c_str());
-    }
-  }
+#endif
+#else
+  (void)fontSourcesDirty;
+  if (SETTINGS.sdFontFamilyName[0] != '\0') SETTINGS.clearSdFontFamily();
+#endif
+  ensureDropCapLoaded(renderer);
 }
 
 int SdCardFontSystem::variantFontId(const int readerFontId, const uint8_t pointSize) {
@@ -348,11 +198,6 @@ int SdCardFontSystem::variantFontId(const int readerFontId, const uint8_t pointS
   return id != 0 ? id : 1;
 }
 
-void SdCardFontSystem::unloadCpfonts(GfxRenderer& renderer) {
-  cpfontVariants_.clear();  // the manager owns and frees the fonts themselves
-  manager_.unloadAll(renderer);
-}
-
 int SdCardFontSystem::resolveVariant(const int fontId, const float scale) {
   if (const int builtin = builtinReaderFontVariant(fontId, scale); builtin != 0) {
     return renderer_->getFontMap().count(builtin) ? builtin : 0;
@@ -366,33 +211,7 @@ int SdCardFontSystem::resolveVariant(const int fontId, const float scale) {
     return loadTtfVariant(static_cast<uint8_t>(pointSize), id) ? id : 0;
   }
 #endif
-  const std::string& familyName = manager_.currentFamilyName();
-  if (familyName.empty() || fontId != manager_.getFontId(familyName)) return 0;
-  const auto* family = registry_.findFamily(familyName);
-  if (!family) return 0;
-
-  // Pick among the sizes installed for the family: shrinking takes the largest size at or
-  // below the target so small print never rounds back up to body size; growing takes the
-  // nearest.
-  const uint8_t base = manager_.currentPointSize();
-  const float target = base * scale;
-  uint8_t chosen = base;
-  if (scale < 1.0f) {
-    uint8_t atOrBelow = 0;
-    uint8_t smallest = base;
-    for (const auto& file : family->files) {
-      if (file.pointSize <= target && file.pointSize > atOrBelow) atOrBelow = file.pointSize;
-      smallest = std::min(smallest, file.pointSize);
-    }
-    chosen = atOrBelow != 0 ? atOrBelow : smallest;
-  } else {
-    for (const auto& file : family->files) {
-      if (std::fabs(file.pointSize - target) < std::fabs(chosen - target)) chosen = file.pointSize;
-    }
-  }
-  if (chosen == base) return fontId;
-  const int id = variantFontId(fontId, chosen);
-  return loadCpfontVariant(*family, chosen, id) ? id : 0;
+  return 0;
 }
 
 bool SdCardFontSystem::loadVariant(const int fontId) {
@@ -406,62 +225,101 @@ bool SdCardFontSystem::loadVariant(const int fontId) {
     return false;
   }
 #endif
-  const std::string& familyName = manager_.currentFamilyName();
-  if (familyName.empty()) return false;
-  const auto* family = registry_.findFamily(familyName);
-  if (!family) return false;
-  const int readerFontId = manager_.getFontId(familyName);
-  for (const auto& file : family->files) {
-    if (variantFontId(readerFontId, file.pointSize) == fontId) {
-      return loadCpfontVariant(*family, file.pointSize, fontId);
-    }
-  }
+  (void)fontId;
   return false;
-}
-
-bool SdCardFontSystem::loadCpfontVariant(const SdCardFontFamilyInfo& family, const uint8_t pointSize,
-                                         const int fontId) {
-  for (auto& variant : cpfontVariants_) {
-    if (variant.fontId == fontId) {
-      variant.lastUse = ++variantClock_;
-      return true;
-    }
-  }
-  // UI fallback sizes stay resident and must not enter the variant eviction list.
-  if (manager_.getFontId(family.name, pointSize) == fontId) return true;
-  // Each size keeps its interval tables resident (small for Latin, tens of KB for broad
-  // CJK subsets), so skip it on a tight heap: the text then stays at the reader size.
-  static constexpr size_t MIN_VARIANT_FREE_BLOCK = 48 * 1024;
-  if (ESP.getMaxAllocHeap() < MIN_VARIANT_FREE_BLOCK) {
-    LOG_DBG("SDFS", "Skipping %upt variant: largest free block %u", pointSize,
-            static_cast<unsigned>(ESP.getMaxAllocHeap()));
-    return false;
-  }
-  if (cpfontVariants_.size() >= MAX_CPFONT_VARIANTS) {
-    const auto oldest = std::min_element(cpfontVariants_.begin(), cpfontVariants_.end(),
-                                         [](const auto& a, const auto& b) { return a.lastUse < b.lastUse; });
-    manager_.unloadFont(*renderer_, oldest->fontId);
-    cpfontVariants_.erase(oldest);
-  }
-  if (!manager_.loadFamilyVariant(family, *renderer_, pointSize, fontId)) return false;
-  cpfontVariants_.push_back({fontId, ++variantClock_});
-  LOG_DBG("SDFS", "Loaded %s %upt variant (heap free %u)", family.name.c_str(), pointSize,
-          static_cast<unsigned>(ESP.getFreeHeap()));
-  return true;
 }
 
 int SdCardFontSystem::resolveFontId(const char* familyName, uint8_t /*pointSize*/) const {
 #if CROSSPOINT_VECTOR_FONTS
-  // A loaded vector (.ttf) family answers first — it isn't in the .cpfont manager.
+  // Exactly one reader-size face is loaded, already at SETTINGS.fontPointSize,
+  // so the size argument is implicit. ensureLoaded() must have run for the
+  // current settings first.
   if (ttfFontId_ != 0 && familyName && ttfFamily_ == familyName) return ttfFontId_;
+#else
+  (void)familyName;
 #endif
-  // The manager holds exactly one reader-size font, already selected for
-  // SETTINGS.fontPointSize, so the size argument is implicit — always return
-  // that font's ID. ensureLoaded() must have run for the current settings first.
-  return manager_.getFontId(familyName);
+  return 0;
 }
 
 #if CROSSPOINT_VECTOR_FONTS
+
+#if FREEINK_DEVICE_PICCO
+void SdCardFontSystem::releaseForUsbDrive(GfxRenderer& renderer) {
+  loadTtfDropCap(renderer, "");
+  unloadTtf(renderer);
+}
+#endif
+
+int SdCardFontSystem::loadTtfDropCap(GfxRenderer& renderer, const char* name) {
+  const auto* family = name && name[0] != '\0' ? registry_.findFamily(name) : nullptr;
+  const uint8_t lines = SETTINGS.getDropCapLines();
+  // The face fills the spanned lines at 100%; the user's own size setting scales it from
+  // there, up to the point size where a glyph would outgrow what a cache entry can describe.
+  static constexpr uint16_t MAX_ENLARGED_POINT_SIZE = 144;
+  const uint8_t percent = std::clamp(SETTINGS.dropCapFontScale, CrossPointSettings::DROP_CAP_FONT_SCALE_MIN,
+                                     CrossPointSettings::DROP_CAP_FONT_SCALE_MAX);
+  const uint16_t basePointSize = static_cast<uint16_t>(SETTINGS.fontPointSize * lines);
+  uint16_t pointSize = static_cast<uint16_t>((basePointSize * percent + 50) / 100);
+  if (percent > 100) pointSize = std::min(pointSize, std::max(basePointSize, MAX_ENLARGED_POINT_SIZE));
+  // Keep the existing identifier for the default three-line, 100% face.
+  int id = 0;
+  if (family) {
+    auto key = family->name + "\001dropcap";
+    if (lines != 3) key.push_back(static_cast<char>(lines));
+    if (percent != 100) {
+      key.push_back('%');
+      key.push_back(static_cast<char>(percent));
+    }
+    id = computeTtfFontId(key.c_str(), SETTINGS.fontPointSize);
+  }
+  if (id != 0 && id == dropCapTtfId_ && family->name == dropCapTtfFamily_) {
+    renderer.setDropCapFontId(id);
+    return id;
+  }
+
+  if (dropCapTtfId_ != 0) {
+    renderer.unregisterTtfFont(dropCapTtfId_);
+    renderer.removeFont(dropCapTtfId_);
+    dropCapTtf_.reset();
+    dropCapTtfFile_.close();
+    dropCapTtfId_ = 0;
+    dropCapTtfFamily_.clear();
+  }
+  renderer.setDropCapFontId(0);
+  if (!family) return 0;
+
+  // Keep one stream open for the decorative capitals. Use the regular face;
+  // the same FreeType renderer as the body produces outlines at drop-cap size.
+  const auto* regular = family->findFile();
+  char path[SdCardFontFamilyInfo::PATH_BUFFER_SIZE];
+  if (!regular || !family->filePath(*regular, path, sizeof(path))) return 0;
+  dropCapTtfFile_ = Storage.open(path);
+  if (!dropCapTtfFile_) return 0;
+  auto font = makeUniqueNoThrow<TtfEpdFont>();
+  if (font) {
+    font->addStreamSource(0, &SdCardFontRegistry::halFileRead, &dropCapTtfFile_, dropCapTtfFile_.size());
+    // Room for every initial a book is likely to open a chapter with. A framed
+    // initial fills its em square, so one glyph costs up to ppem^2 / 4 bytes (2-bit);
+    // a flat 24 KB held only a handful, and the ninth distinct letter came out as
+    // the missing-glyph box. The arena grows on demand, so this is a ceiling.
+    const uint32_t ppem = (static_cast<uint32_t>(pointSize) * 150u + 71u) / 72u;
+    const size_t glyphBytes = (static_cast<size_t>(ppem) * ppem + 3) / 4;
+    constexpr size_t kCapGlyphs = 96;
+    const size_t cacheBytes = std::clamp<size_t>(glyphBytes * kCapGlyphs, 96 * 1024, 1024 * 1024);
+    if (font->load(pointSize, true, cacheBytes, kCapGlyphs)) {
+      renderer.insertFont(id, font->family());
+      renderer.registerTtfFont(id, font.get());
+      renderer.setDropCapFontId(id);
+      dropCapTtf_ = std::move(font);
+      dropCapTtfFamily_ = family->name;
+      dropCapTtfId_ = id;
+      return id;
+    }
+  }
+  font.reset();
+  dropCapTtfFile_.close();
+  return 0;
+}
 
 void SdCardFontSystem::freeTtfSources() {
   for (auto& s : ttfSources_) {
@@ -554,7 +412,7 @@ bool SdCardFontSystem::openTtfSource(const uint8_t style, const std::string& pat
   // loca, hmtx) sit before the multi-MB glyf table, so serving the first
   // 1 MB from RAM turns each glyph fault's 4-6 scattered SD seeks into one
   // glyf read. Gated per source so a small-PSRAM board takes what fits.
-  static constexpr size_t kStreamPrefix = 1024 * 1024;
+  const size_t kStreamPrefix = BoardConfig::isPicco() ? 64 * 1024 : 1024 * 1024;
   const size_t prefix = len < kStreamPrefix ? len : kStreamPrefix;
   if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) > prefix + 256 * 1024) {
     s.bytes.resize(prefix);
@@ -656,8 +514,8 @@ void SdCardFontSystem::loadTtfFamily(const SdCardFontFamilyInfo& family, GfxRend
   // each), so the flush-everything ceiling is never hit and warm page turns
   // are pure cache hits. Without PSRAM keep the internal-DRAM-safe default.
   const bool havePsram = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) > 0;
-  const size_t cacheBytes = havePsram ? 1024 * 1024 : 32 * 1024;
-  const uint16_t maxGlyphs = havePsram ? 4096 : 768;
+  const size_t cacheBytes = havePsram ? (BoardConfig::isPicco() ? 256 * 1024 : 1024 * 1024) : 32 * 1024;
+  const uint16_t maxGlyphs = havePsram ? (BoardConfig::isPicco() ? 1024 : 4096) : 768;
 
   // Same family, only the reader size changed (size preview): the open style
   // sources and the size-independent UI fallbacks don't need rebuilding — just

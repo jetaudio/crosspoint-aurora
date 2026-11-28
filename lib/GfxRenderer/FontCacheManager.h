@@ -6,20 +6,16 @@
 #include <map>
 
 class FontDecompressor;
-class SdCardFont;
 class TtfEpdFont;
 
 class FontCacheManager {
  public:
-  FontCacheManager(const std::map<int, EpdFontFamily>& fontMap, const std::map<int, SdCardFont*>& sdCardFonts,
-                   const std::map<int, TtfEpdFont*>& ttfFonts);
+  FontCacheManager(const std::map<int, EpdFontFamily>& fontMap, const std::map<int, TtfEpdFont*>& ttfFonts);
 
   void setFontDecompressor(FontDecompressor* d);
 
   void clearCache();
   // Release every rebuildable font cache while keeping the fonts loaded:
-  //   * SD (.cpfont): mini glyph/kern arenas, ligature tables, overflow
-  //     rings, advance tables (SdCardFont::releaseResidentCaches).
   //   * TTF (vector): byte arenas, glyph tables, and the lazy bold/italic
   //     FreeType faces (TtfEpdFont::releaseResidentCaches).
   // Everything faults back in on demand. For heap-critical transitions (e.g.
@@ -32,7 +28,7 @@ class FontCacheManager {
   void releaseSdFontCaches();
   bool prewarmCache(int fontId, const char* utf8Text, uint8_t styleMask = 0x0F, bool accumulate = true);
   // Recommended lookahead depth for idle prewarming. TTF fonts on PSRAM
-  // accumulate glyphs across multiple pages; single-page SD fonts use 1.
+  // accumulate glyphs across multiple pages; built-in fonts use 1.
   int getIdleLookaheadPages(int fontId) const;
   void resetStats();
 
@@ -65,7 +61,6 @@ class FontCacheManager {
   ReleaseCallback releaseCb_ = nullptr;
   void* releaseCtx_ = nullptr;
   const std::map<int, EpdFontFamily>& fontMap_;
-  const std::map<int, SdCardFont*>& sdCardFonts_;
   // Read only when CROSSPOINT_VECTOR_FONTS is on (PSRAM boards).
   [[maybe_unused]] const std::map<int, TtfEpdFont*>& ttfFonts_;
   FontDecompressor* fontDecompressor_ = nullptr;

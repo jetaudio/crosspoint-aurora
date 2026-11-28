@@ -5,7 +5,7 @@
 #pragma once
 #include <cstdint>
 
-// fontconvert.py, fontconvert_sdcard.py and the vector loader rasterize point sizes at this DPI.
+// fontconvert.py and the vector loader rasterize point sizes at this DPI.
 constexpr uint16_t FONT_RASTER_DPI = 150;
 
 /// Font metrics use "fixed-point 4" (4 fractional bits, i.e. 1/16-pixel
@@ -203,9 +203,8 @@ typedef struct {
   /// footprint by a third; and a uint16 array is naturally aligned where a 3-byte packed struct
   /// leaves two of every three codepoint reads unaligned.
   ///
-  /// SD-card fonts keep the packed form: the .cpfont format stores it verbatim and maps it in
-  /// place (see the static_asserts in SdCardFont.cpp). Whichever pointer is non-null selects the
-  /// representation, so the two coexist with one branch.
+  /// Whichever pointer is non-null selects the representation, so the packed and split forms
+  /// coexist with one branch.
   const uint16_t* kernLeftCodepoints;   ///< nullptr when this font uses the packed form
   const uint8_t* kernLeftClassIds;      ///< parallel to kernLeftCodepoints
   const uint16_t* kernRightCodepoints;  ///< nullptr when this font uses the packed form
@@ -238,8 +237,7 @@ typedef struct {
   /// before requesting another missed glyph.
   const EpdGlyph* (*glyphMissHandler)(void* ctx, uint32_t codepoint);
 
-  /// Context pointer for glyphMissHandler (typically SdCardFont*).  Also used by
-  /// GfxRenderer::getGlyphBitmap() to retrieve overflow bitmaps via SdCardFont.
+  /// Context pointer for glyphMissHandler (the TtfEpdFont face).
   void* glyphMissCtx;
 
   /// Full-coverage query for fonts whose interval table only reflects what is
@@ -251,10 +249,10 @@ typedef struct {
 
   /// Vector-font bitmap accessor (FreeInkFont / TtfEpdFont). When non-null,
   /// GfxRenderer::getGlyphBitmap() returns vectorBitmapHandler(glyphMissCtx, glyph)
-  /// instead of indexing ->bitmap or going through the SdCardFont overflow path.
+  /// instead of indexing ->bitmap.
   /// This lets a runtime-rasterized TTF fault + cache glyphs on ANY draw path
   /// (via glyphMissHandler) without pre-warming. nullptr for every other font,
-  /// so the SD/built-in bitmap paths are unaffected (all fonts zero-init this).
+  /// so the built-in bitmap path is unaffected (all fonts zero-init this).
   const uint8_t* (*vectorBitmapHandler)(void* ctx, const EpdGlyph* glyph);
 
   /// Dynamic kerning for handler-backed fonts (TTF via FreeInkFont): returns

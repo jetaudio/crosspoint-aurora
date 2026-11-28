@@ -259,9 +259,9 @@ Example item:
 ```
 
 `value` is always an index into `options`, never the option's text. The
-`fontSize` options depend on the selected family. A `.cpfont` family installed
-at 10/12/14 pt offers those three sizes. TTF/OTF/TTC families offer the
-standard 12/14/16/18 pt sizes. The `fontFamily` and `dictionaryName` options
+`fontSize` options depend on the selected family: the built-in family offers
+12/14/16/18 pt, and an SD (TTF/OTF/TTC) family offers every whole size from 8
+to 22 pt. The `fontFamily` and `dictionaryName` options
 also depend on the SD card contents.
 
 Types:
@@ -296,9 +296,8 @@ Applied 2 setting(s)
 
 ### `GET /api/fonts`
 
-Lists installed SD-card font families. On devices that load TTF/OTF/TTC files,
-these families appear with `sizes: [0]`. The `0` means that the font file has
-no fixed point size; the reader offers 12, 14, 16, and 18 pt.
+Lists installed SD-card font families (TTF/OTF/TTC). The files have no fixed
+point size; the reader offers every whole size from 8 to 22 pt.
 
 ```bash
 curl http://crosspoint.local/api/fonts
@@ -309,13 +308,12 @@ Response:
 ```json
 {
   "maxFamilies": 128,
-  "vectorFonts": false,
+  "vectorFonts": true,
   "families": [
     {
       "name": "Literata",
-      "sizes": [12, 14, 16, 18],
       "files": [
-        {"name": "Literata_12.cpfont", "size": 123456}
+        {"name": "Literata-Regular.ttf", "size": 123456}
       ]
     }
   ]
@@ -324,19 +322,18 @@ Response:
 
 ### `POST /api/fonts/upload`
 
-Uploads one font file into a family folder: `.cpfont`, or `.ttf`/`.otf` on devices
-with external RAM (`vectorFonts: true` in `GET /api/fonts`).
+Uploads one `.ttf`/`.otf` font file into a family folder. Only devices with
+external RAM accept it (`vectorFonts: true` in `GET /api/fonts`).
 
 ```bash
 curl -X POST \
   -F "family=Literata" \
-  -F "file=@Literata_12.cpfont" \
+  -F "file=@Literata-Regular.ttf" \
   http://crosspoint.local/api/fonts/upload
 ```
 
 The handler validates the family name, filename extension, and magic bytes
-(`CPFONT`, or a TrueType/OpenType header for `.ttf`/`.otf`) before accepting the
-file.
+(a TrueType/OpenType header) before accepting the file.
 
 Successful response:
 

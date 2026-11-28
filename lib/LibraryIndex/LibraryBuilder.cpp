@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <vector>
 
 #include "LibraryIndexFile.h"
 #include "LibraryText.h"
@@ -26,6 +27,14 @@ constexpr char NEW_PATH[] = "/.crosspoint/library.new";
 constexpr char BACKUP_PATH[] = "/.crosspoint/library.bak";
 constexpr char STAGE_PATH[] = "/.crosspoint/library.stage";
 constexpr char DIRTY_PATH[] = "/.crosspoint/library.dirty";
+// Path hashes (clixPathHash) of the books hidden from the shelf, 8 bytes each.
+constexpr char HIDDEN_PATH[] = "/.crosspoint/library.hidden";
+// Fingerprint of the book folders at the last change check (8 bytes).
+constexpr char FOLDER_SIGNATURE_PATH[] = "/.crosspoint/library.sig";
+constexpr size_t MAX_HIDDEN_BOOKS = 4096;
+// A root folder that holds books although its name is hidden: "/.books" is
+// shelved exactly like "/books".
+constexpr std::string_view HIDDEN_BOOKS_ROOT = ".books";
 constexpr char CACHE_DIR[] = "/.crosspoint";
 // Sticky fallback when the marker could not be persisted (card unavailable at
 // write time): callers must still see the index as stale until a rebuild clears it.
@@ -187,6 +196,33 @@ void clearLibraryIndexDirty() {
   }
 }
 
+// The hidden-book list, sorted for binary search. Empty when there is none or
+// it cannot be read: hiding is a convenience, never a reason to fail a build.
+std::vector<uint64_t> loadHiddenBooks() {
+  std::vector<uint64_t> hidden;
+  if (!Storage.exists(HIDDEN_PATH)) return hidden;
+  HalFile file;
+  if (!Storage.openFileForRead("LIBIDX", HIDDEN_PATH, file)) return hidden;
+  const size_t count = std::min<size_t>(file.fileSize() / sizeof(uint64_t), MAX_HIDDEN_BOOKS);
+  hidden.resize(count);
+  const int wanted = static_cast<int>(count * sizeof(uint64_t));
+  if (count > 0 && file.read(reinterpret_cast<uint8_t*>(hidden.data()), wanted) != wanted) hidden.clear();
+  file.close();
+  std::sort(hidden.begin(), hidden.end());
+  return hidden;
+}
+
+bool saveHiddenBooks(const std::vector<uint64_t>& hidden) {
+  if (hidden.empty()) return !Storage.exists(HIDDEN_PATH) || Storage.remove(HIDDEN_PATH);
+  if (!Storage.exists(CACHE_DIR) && !Storage.mkdir(CACHE_DIR)) return false;
+  HalFile file;
+  if (!Storage.openFileForWrite("LIBIDX", HIDDEN_PATH, file)) return false;
+  const size_t bytes = hidden.size() * sizeof(uint64_t);
+  const bool ok = file.write(reinterpret_cast<const uint8_t*>(hidden.data()), bytes) == bytes;
+  file.close();
+  return ok;
+}
+
 bool isHiddenOrSidecar(const std::string_view name) {
   if (!name.empty() && name.front() == '.') return true;
   for (const auto* item : FsHelpers::HIDDEN_ITEMS) {
@@ -296,6 +332,9 @@ struct WalkState {
   // book is new and gets a fresh firstSeen.
   PriorEntry* prior = nullptr;
   uint16_t priorCount = 0;
+  // Sorted path hashes of the books kept off the shelf (see hideFromLibrary).
+  const std::vector<uint64_t>* hidden = nullptr;
+  uint16_t hiddenSkipped = 0;
   uint16_t reused = 0;
   uint32_t serviceUnits = 0;
 };
@@ -515,7 +554,10 @@ void walk(WalkState& st, const std::string& path, const int depth) {
     const uint32_t modificationTime = isDir ? 0 : entry.modificationTime();
     entry.close();
 
-    if (st.nameBuf[0] == '\0' || isHiddenOrSidecar(st.nameBuf)) continue;
+    if (st.nameBuf[0] == '\0') continue;
+    // "/.books" is a book folder that merely stays out of sight on a desktop.
+    const bool hiddenBooksRoot = isDir && depth == 0 && equalsLowerAscii(st.nameBuf, HIDDEN_BOOKS_ROOT);
+    if (!hiddenBooksRoot && isHiddenOrSidecar(st.nameBuf)) continue;
     const std::string name(st.nameBuf);
 
     if (isDir) {
@@ -534,6 +576,14 @@ void walk(WalkState& st, const std::string& path, const int depth) {
       continue;
     }
     if (!isLibraryBookFile(name)) continue;
+    if (st.hidden != nullptr && !st.hidden->empty()) {
+      const std::string fullPath = joinLibraryPath(path, name);
+      if (std::binary_search(st.hidden->begin(), st.hidden->end(),
+                             clixPathHash(fullPath.data(), fullPath.size()))) {
+        st.hiddenSkipped++;
+        continue;
+      }
+    }
 
     // A zero-length book is a dangling directory entry: the name enumerates but
     // the contents do not exist. Counted rather than silently dropped.
@@ -1097,7 +1147,9 @@ bool isLibraryBookFile(const std::string_view path) {
   while (start < relativePath.size()) {
     const size_t slash = relativePath.find('/', start);
     const std::string_view name = relativePath.substr(start, slash - start);
-    if (name != "." && isHiddenOrSidecar(name)) return false;
+    // "/.books" is shelved like "/books" (see HIDDEN_BOOKS_ROOT).
+    const bool hiddenBooksRoot = start == 0 && slash != std::string_view::npos && equalsLowerAscii(name, HIDDEN_BOOKS_ROOT);
+    if (name != "." && !hiddenBooksRoot && isHiddenOrSidecar(name)) return false;
     if (slash == std::string_view::npos) {
       // Firmware-written text files are not books. They stay reachable from
       // the file browser.
@@ -1127,6 +1179,107 @@ bool markLibraryIndexDirty() {
 }
 
 bool isLibraryIndexDirty() { return dirtyInMemory || Storage.exists(DIRTY_PATH); }
+
+bool hideFromLibrary(const std::string_view path) {
+  if (path.empty()) return false;
+  const uint64_t hash = clixPathHash(path.data(), path.size());
+  std::vector<uint64_t> hidden = loadHiddenBooks();
+  const auto slot = std::lower_bound(hidden.begin(), hidden.end(), hash);
+  if (slot != hidden.end() && *slot == hash) return false;
+  if (hidden.size() >= MAX_HIDDEN_BOOKS) {
+    LOG_ERR("LIBIDX", "hidden-book list is full");
+    return false;
+  }
+  hidden.insert(slot, hash);
+  if (!saveHiddenBooks(hidden)) {
+    LOG_ERR("LIBIDX", "cannot save hidden-book list");
+    return false;
+  }
+  markLibraryIndexDirty();
+  return true;
+}
+
+namespace {
+// Folds every book file under `path` (name, size, modification time) into
+// `signature`. Order-independent, so a directory the card returns in another
+// order still fingerprints the same.
+void fingerprintBookFolder(const std::string& path, const int depth, uint64_t& signature, char* nameBuf) {
+  if (depth > LIBRARY_MAX_DEPTH) return;
+  HalFile dir = Storage.open(path.c_str());
+  if (!dir || !dir.isDirectory()) {
+    if (dir) dir.close();
+    return;
+  }
+  for (HalFile entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
+    nameBuf[0] = '\0';
+    entry.getName(nameBuf, NAME_BUF_SIZE);
+    const bool isDir = entry.isDirectory();
+    const uint32_t size = isDir ? 0 : static_cast<uint32_t>(entry.fileSize());
+    const uint32_t modified = isDir ? 0 : entry.modificationTime();
+    entry.close();
+    if (nameBuf[0] == '\0' || isHiddenOrSidecar(nameBuf)) continue;
+    const std::string name(nameBuf);
+    if (isDir) {
+      const size_t resume = dir.position();
+      dir.close();
+      fingerprintBookFolder(joinLibraryPath(path, name), depth + 1, signature, nameBuf);
+      dir = Storage.open(path.c_str());
+      if (!dir || !dir.isDirectory() || !dir.seekSet(resume)) {
+        if (dir) dir.close();
+        return;
+      }
+      continue;
+    }
+    if (!isLibraryBookFile(name)) continue;
+    const std::string full = joinLibraryPath(path, name);
+    uint64_t item = clixPathHash(full.data(), full.size());
+    item ^= (static_cast<uint64_t>(size) << 32) | modified;
+    item *= 0x9E3779B97F4A7C15ull;
+    signature += item;
+  }
+  dir.close();
+}
+}  // namespace
+
+bool detectBookFolderChanges() {
+  auto nameBuf = makeUniqueNoThrow<char[]>(NAME_BUF_SIZE);
+  if (!nameBuf) return false;
+  uint64_t signature = 0x626F6F6B73ull;  // never 0, so a first run always stores one
+  fingerprintBookFolder("/books", 0, signature, nameBuf.get());
+  fingerprintBookFolder("/.books", 0, signature, nameBuf.get());
+
+  uint64_t stored = 0;
+  HalFile file;
+  if (Storage.exists(FOLDER_SIGNATURE_PATH) && Storage.openFileForRead("LIBIDX", FOLDER_SIGNATURE_PATH, file)) {
+    if (file.read(reinterpret_cast<uint8_t*>(&stored), sizeof(stored)) != static_cast<int>(sizeof(stored))) stored = 0;
+    file.close();
+  }
+  if (stored == signature) return false;
+
+  if (!Storage.exists(CACHE_DIR)) Storage.mkdir(CACHE_DIR);
+  if (Storage.openFileForWrite("LIBIDX", FOLDER_SIGNATURE_PATH, file)) {
+    file.write(reinterpret_cast<const uint8_t*>(&signature), sizeof(signature));
+    file.close();
+  }
+  markLibraryIndexDirty();
+  LOG_INF("LIBIDX", "book folders changed; index marked for rebuild");
+  return true;
+}
+
+bool unhideFromLibrary(const std::string_view path) {
+  if (path.empty() || !Storage.exists(HIDDEN_PATH)) return false;
+  const uint64_t hash = clixPathHash(path.data(), path.size());
+  std::vector<uint64_t> hidden = loadHiddenBooks();
+  const auto slot = std::lower_bound(hidden.begin(), hidden.end(), hash);
+  if (slot == hidden.end() || *slot != hash) return false;
+  hidden.erase(slot);
+  if (!saveHiddenBooks(hidden)) {
+    LOG_ERR("LIBIDX", "cannot save hidden-book list");
+    return false;
+  }
+  markLibraryIndexDirty();
+  return true;
+}
 
 bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readMetadata) {
   const uint32_t startMs = millis();
@@ -1199,7 +1352,9 @@ bool buildLibraryIndex(const char* rootPath, BuildStats& stats, const bool readM
     }
   }
 
+  const std::vector<uint64_t> hiddenBooks = loadHiddenBooks();
   WalkState st;
+  st.hidden = &hiddenBooks;
   st.nameBuf = nameBuf.get();
   st.stagedEntry = stagedEntry.get();
   st.dedupKeys = dedupKeys.get();

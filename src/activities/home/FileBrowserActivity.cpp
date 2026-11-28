@@ -8,6 +8,8 @@
 #include <Utf8.h>
 
 #include <algorithm>
+#include <cctype>
+#include <cstdio>
 #include <functional>
 
 #include "ClippingStore.h"
@@ -71,16 +73,9 @@ void formatFileName(const std::string& filename, char* buffer, const size_t buff
   const bool isDirectory = filename.back() == '/';
   const size_t dot = isDirectory ? filename.size() - 1 : filename.rfind('.');
   const int length = static_cast<int>(dot == std::string::npos ? filename.size() : dot);
-  const char* format = isDirectory && !UITheme::getInstance().getTheme().showsFileIcons() ? "[%.*s]" : "%.*s";
-  snprintf(buffer, bufferSize, format, length, filename.c_str());
+  snprintf(buffer, bufferSize, "%.*s", length, filename.c_str());
   // Compose only the display copy; filesystem lookup needs the raw entry bytes.
   utf8ComposeNfcInPlace(buffer);
-}
-
-void formatFileExtension(const std::string& filename, char* buffer, const size_t bufferSize) {
-  buffer[0] = '\0';
-  if (filename.empty() || filename.back() == '/') return;
-  if (const char* extension = strrchr(filename.c_str(), '.')) snprintf(buffer, bufferSize, "%s", extension);
 }
 
 FileBrowserActivity::FileBrowserActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
@@ -91,7 +86,7 @@ FileBrowserActivity::FileBrowserActivity(GfxRenderer& renderer, MappedInputManag
 
 void FileBrowserActivity::loadFiles() {
   files.clear();
-  prewarmedStart = -1;  // new folder contents: re-prewarm the visible window
+  for (SizeEntry& cached : sizeCache) cached = SizeEntry{};
 
   auto root = Storage.open(basepath.c_str());
   if (!root || !root.isDirectory()) {
@@ -154,54 +149,92 @@ void FileBrowserActivity::provideRow(void* ctx, const uint16_t index, fui::ListI
   auto* self = static_cast<FileBrowserActivity*>(ctx);
   if (index >= self->files.size()) return;
   const std::string& entry = self->files[index];
+  const bool isDirectory = !entry.empty() && entry.back() == '/';
   formatFileName(entry, self->rowNameBuf, sizeof(self->rowNameBuf));
-  item.label = self->rowNameBuf;
-  // With extensions hidden the row has no value column, so the name gets the full width. A name that is only an
-  // extension (".epub", " .epub") keeps it, or the row would have no visible text.
-  if (SETTINGS.showFileExtensions || self->rowNameBuf[strspn(self->rowNameBuf, " ")] == '\0') {
-    formatFileExtension(entry, self->rowExtBuf, sizeof(self->rowExtBuf));
-    if (self->rowExtBuf[0] != '\0') {
-      item.value = self->rowExtBuf;
-    }
+  // A name that is only an extension (".epub") would leave the row blank.
+  if (self->rowNameBuf[strspn(self->rowNameBuf, " ")] == '\0') {
+    snprintf(self->rowNameBuf, sizeof(self->rowNameBuf), "%s", entry.c_str());
   }
-  item.icon = listIconFor(UITheme::getFileIcon(entry));
+  item.label = self->rowNameBuf;
+
+  // Second line: what the entry is. A folder says so and carries the "›" that
+  // marks every row leading somewhere; a file gives its kind and size, which is
+  // what tells two editions of one title apart.
+  if (isDirectory) {
+    snprintf(self->rowDetailBuf, sizeof(self->rowDetailBuf), "%s", tr(STR_FOLDER));
+    item.value = "›";
+  } else {
+    char kind[12] = "";
+    if (SETTINGS.showFileExtensions) {
+      if (const char* extension = strrchr(entry.c_str(), '.')) {
+        size_t n = 0;
+        for (const char* p = extension + 1; *p && n + 1 < sizeof(kind); ++p) {
+          kind[n++] = (*p >= 'a' && *p <= 'z') ? static_cast<char>(*p - 'a' + 'A') : *p;
+        }
+        kind[n] = '\0';
+      }
+    }
+    const uint32_t bytes = self->fileSizeFor(index);
+    char size[16];
+    if (bytes >= 1024u * 1024u) {
+      const uint32_t tenths = static_cast<uint32_t>((static_cast<uint64_t>(bytes) * 10 + 512u * 1024u) / (1024u * 1024u));
+      snprintf(size, sizeof(size), "%u.%u MB", static_cast<unsigned>(tenths / 10), static_cast<unsigned>(tenths % 10));
+    } else {
+      snprintf(size, sizeof(size), "%u KB", static_cast<unsigned>((bytes + 1023u) / 1024u));
+    }
+    snprintf(self->rowDetailBuf, sizeof(self->rowDetailBuf), kind[0] ? "%s · %s" : "%s%s", kind, size);
+  }
+  item.subtitle = self->rowDetailBuf;
+  item.icon = listIconFor(UITheme::getFileIcon(entry), 32);
   item.actionValue = static_cast<int16_t>(index);
 }
 
-// Batch-prewarm the CJK fallback glyphs for a bounded window of display names
-// starting at the viewport top — one SD pass per list page (the reader TOC's
-// refreshTocWindow pattern) instead of one unbounded pass over the whole
-// folder. Getter form: no concatenated copy (a bare-new string append aborts
-// under heap pressure). The last index covers the bottom path band: basepath
-// (possibly a CJK folder name) draws in the same small font, so it must live
-// in the same batch or it would evict the rows' glyphs when the heap gate
-// disables union merging. (prewarmFallbackText appends the truncation
-// ellipsis.)
-void FileBrowserActivity::prewarmRowGlyphs(const int start) {
-  const int total = static_cast<int>(files.size());
-  int clamped = start;
-  if (clamped > total - PREWARM_WINDOW) clamped = total - PREWARM_WINDOW;
-  if (clamped < 0) clamped = 0;
-  if (clamped == prewarmedStart) return;
-  prewarmedStart = clamped;
-  const int count = total - clamped < PREWARM_WINDOW ? total - clamped : PREWARM_WINDOW;
+uint32_t FileBrowserActivity::fileSizeFor(const uint16_t index) {
+  for (const SizeEntry& cached : sizeCache) {
+    if (cached.index == index) return cached.bytes;
+  }
+  std::string path = basepath;
+  if (path.empty() || path.back() != '/') path += '/';
+  path += files[index];
+  uint32_t bytes = 0;
+  HalFile file = Storage.open(path.c_str());
+  if (file) {
+    bytes = static_cast<uint32_t>(file.fileSize());
+    file.close();
+  }
+  sizeCache[sizeCacheNext] = SizeEntry{index, bytes};
+  sizeCacheNext = static_cast<uint8_t>((sizeCacheNext + 1) % SIZE_CACHE_ROWS);
+  return bytes;
+}
 
-  struct PrewarmCtx {
-    FileBrowserActivity* self;
-    int first;
-    int count;
-  } prewarmCtx{this, clamped, count};
-  renderer.prewarmFallbackText(
-      uiScaleSpec().smallFontId,
-      [](const void* ctx, uint32_t i) -> const char* {
-        auto* c = const_cast<PrewarmCtx*>(static_cast<const PrewarmCtx*>(ctx));
-        if (i < static_cast<uint32_t>(c->count)) {
-          formatFileName(c->self->files[c->first + i], c->self->rowNameBuf, sizeof(c->self->rowNameBuf));
-          return c->self->rowNameBuf;
-        }
-        return c->self->basepath.c_str();
-      },
-      &prewarmCtx, static_cast<uint32_t>(count) + 1);
+// Where this folder sits, as a trail from the card's root. When it does not fit,
+// leading folders give way to an ellipsis: the end of the trail is the part
+// that says where you are.
+std::string FileBrowserActivity::breadcrumb(const int fontId, const int maxWidth) const {
+  static constexpr char SEPARATOR[] = "  ›  ";
+  static constexpr char ELLIPSIS[] = "\xe2\x80\xa6";
+  std::vector<std::string> parts;
+  size_t start = 0;
+  while (start < basepath.size()) {
+    const size_t slash = basepath.find('/', start);
+    const size_t end = slash == std::string::npos ? basepath.size() : slash;
+    if (end > start) parts.push_back(basepath.substr(start, end - start));
+    if (slash == std::string::npos) break;
+    start = slash + 1;
+  }
+  const auto join = [&](const size_t first, const bool elided) {
+    std::string out = elided ? std::string(ELLIPSIS) : std::string(tr(STR_SD_CARD));
+    for (size_t i = first; i < parts.size(); ++i) {
+      out += SEPARATOR;
+      out += parts[i];
+    }
+    return out;
+  };
+  std::string trail = join(0, false);
+  for (size_t first = 1; first < parts.size() && renderer.getTextWidth(fontId, trail.c_str()) > maxWidth; ++first) {
+    trail = join(first, true);
+  }
+  return trail;
 }
 
 void FileBrowserActivity::onEnter() {
@@ -390,25 +423,70 @@ void FileBrowserActivity::activateSelected() {
   }
 }
 
+namespace {
+// "EPUB · 1.4 MB": what the entry is, for the line under its name on the action sheet.
+std::string fileDetailLine(const std::string& entry, const std::string& fullPath) {
+  std::string detail;
+  const auto dot = entry.rfind('.');
+  if (dot != std::string::npos && dot + 1 < entry.size()) {
+    detail = entry.substr(dot + 1);
+    std::transform(detail.begin(), detail.end(), detail.begin(),
+                   [](const unsigned char c) { return static_cast<char>(std::toupper(c)); });
+  }
+
+  HalFile file;
+  if (!Storage.openFileForRead("FileBrowser", fullPath, file)) return detail;
+  const uint64_t bytes = file.fileSize64();
+  file.close();
+
+  char size[24];
+  constexpr uint64_t KIB = 1024;
+  constexpr uint64_t MIB = KIB * KIB;
+  if (bytes >= MIB) {
+    const uint64_t tenths = (bytes * 10 + MIB / 2) / MIB;
+    snprintf(size, sizeof(size), "%u.%u MB", static_cast<unsigned>(tenths / 10), static_cast<unsigned>(tenths % 10));
+  } else {
+    snprintf(size, sizeof(size), "%u KB", static_cast<unsigned>((bytes + KIB - 1) / KIB));
+  }
+  if (!detail.empty()) detail += "  \xC2\xB7  ";  // middle dot
+  return detail + size;
+}
+}  // namespace
+
+// Action sheet for the entry under the cursor: its own name as the title, what it is
+// beneath, then the actions in order of how often they are wanted, with the destructive
+// one last so it is never the row next to Open.
 void FileBrowserActivity::showEntryActions() {
   if (mode != Mode::Books || files.empty() || optionPopup.isActive() || nav.selected < 0 ||
       nav.selected >= listCount()) {
     return;
   }
 
-  const bool isDirectory = files[nav.selected].back() == '/';
-  static constexpr StrId FILE_OPTIONS[] = {StrId::STR_OPEN, StrId::STR_DELETE, StrId::STR_RENAME};
-  static constexpr StrId DIRECTORY_OPTIONS[] = {StrId::STR_OPEN, StrId::STR_DELETE};
-  optionPopup.show(StrId::STR_FILENAME, isDirectory ? DIRECTORY_OPTIONS : FILE_OPTIONS, isDirectory ? 2 : 3, 0,
-                   [this](const int index) {
-                     if (index == 0) {
-                       activateSelected();
-                     } else if (index == 1) {
-                       deleteSelected();
-                     } else if (index == 2) {
-                       startRename();
-                     }
-                   });
+  const std::string& entry = files[nav.selected];
+  const bool isDirectory = entry.back() == '/';
+  std::string cleanBasePath = basepath;
+  if (cleanBasePath.back() != '/') cleanBasePath += "/";
+
+  const std::string name = utf8ComposeNfc(isDirectory ? entry.substr(0, entry.size() - 1) : entry);
+  const std::string detail = isDirectory ? std::string(tr(STR_FOLDER)) : fileDetailLine(entry, cleanBasePath + entry);
+
+  // Folders cannot be renamed here (startRename() only moves a book and its state).
+  const char* const fileActions[] = {tr(STR_OPEN), tr(STR_RENAME), tr(STR_DELETE)};
+  const char* const directoryActions[] = {tr(STR_OPEN), tr(STR_DELETE)};
+  const auto onSelect = [this, isDirectory](const int index) {
+    if (index == 0) {
+      activateSelected();
+    } else if (!isDirectory && index == 1) {
+      startRename();
+    } else {
+      deleteSelected();
+    }
+  };
+  if (isDirectory) {
+    optionPopup.show(name.c_str(), detail.c_str(), directoryActions, 2, 0, onSelect);
+  } else {
+    optionPopup.show(name.c_str(), detail.c_str(), fileActions, 3, 0, onSelect);
+  }
   requestUpdate();
 }
 
@@ -663,40 +741,23 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
   // bottom bar in tab mode, and minus the hint row when the user hid it. The right
   // inset keeps the rows clear of the side Up/Down hints drawn along that edge.
   const bool tabMode = mode == Mode::Books && GUI.ownsHomeLayout();
-  const int hintH = (tabMode && !SETTINGS.showButtonHints) ? 0 : metrics.buttonHintsHeight;
+  const int hintH = (tabMode && !SETTINGS.showFrontButtonHints()) ? 0 : metrics.buttonHintsHeight;
   const int bottom = hintH + (tabMode ? GUI.bottomBarHeight() : 0);
-  const int rightInset = (tabMode && SETTINGS.showButtonHints) ? (metrics.sideButtonHintsWidth + 10) : 0;
+  const int rightInset = (tabMode && SETTINGS.showEdgeButtonHints()) ? (metrics.sideButtonHintsWidth + 10) : 0;
   screen.setContentMargin(fui::Insets{static_cast<int16_t>(metrics.topPadding + metrics.headerHeight),
                                       static_cast<int16_t>(rightInset), static_cast<int16_t>(bottom), 0});
-  screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
-
-  // Full path band at the bottom: separator on top, left-truncated so the
-  // deepest directory stays visible.
-  {
-    const int pathLineHeight = renderer.getLineHeight(SMALL_FONT_ID);
-    const fui::Rect band = screen.takeBottom(static_cast<int16_t>(pathLineHeight + metrics.verticalSpacing));
-    screen.target().fill(fui::Rect{band.x, band.y, band.width, 3}, fui::Paint::solid(fui::Color::Black));
-    const int pathY =
-        band.y + metrics.verticalSpacing / 2 + (band.height - metrics.verticalSpacing / 2 - pathLineHeight) / 2;
-    const int pathMaxWidth = band.width - metrics.contentSidePadding * 2;
-    const char* pathStr = basepath.c_str();
-    const char* pathDisplay = pathStr;
-    char leftTruncBuf[256];
-    if (renderer.getTextWidth(SMALL_FONT_ID, pathStr) > pathMaxWidth) {
-      const char ellipsis[] = "\xe2\x80\xa6";  // UTF-8 ellipsis (…)
-      const int ellipsisWidth = renderer.getTextWidth(SMALL_FONT_ID, ellipsis);
-      const int available = pathMaxWidth - ellipsisWidth;
-      // Walk forward from the start until the suffix fits, skipping UTF-8 continuation bytes
-      const char* p = pathStr;
-      while (*p) {
-        if (renderer.getTextWidth(SMALL_FONT_ID, p) <= available) break;
-        ++p;
-        while (*p && (static_cast<unsigned char>(*p) & 0xC0) == 0x80) ++p;
-      }
-      snprintf(leftTruncBuf, sizeof(leftTruncBuf), "%s%s", ellipsis, p);
-      pathDisplay = leftTruncBuf;
-    }
-    renderer.drawText(SMALL_FONT_ID, band.x + metrics.contentSidePadding, pathY, pathDisplay);
+  // Below the root, a one-line trail under the header says where this folder
+  // sits; a hairline sets it apart from the rows. The root needs neither.
+  if (basepath != "/") {
+    const int lineHeight = renderer.getLineHeight(SMALL_FONT_ID);
+    const fui::Rect band = screen.takeTop(static_cast<int16_t>(lineHeight + metrics.verticalSpacing));
+    const std::string trail = breadcrumb(SMALL_FONT_ID, band.width - metrics.contentSidePadding * 2);
+    renderer.drawText(SMALL_FONT_ID, band.x + metrics.contentSidePadding, band.y + (band.height - lineHeight) / 2,
+                      trail.c_str());
+    screen.target().fill(fui::Rect{band.x, static_cast<int16_t>(band.y + band.height - 1), band.width, 1},
+                         fui::Paint::solid(fui::Color::Black));
+  } else {
+    screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
   }
 
   if (files.empty()) {
@@ -712,20 +773,21 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
   props.action = ACTION_ROW;
   // Tap opens/navigates; long-press shows entry actions (physical buttons stay in loop()).
   props.inputMask = fui::InputTouch | fui::InputLongPress;
-  props.valueInset = 8;  // air between the extension and the row edge
-  // Names use up to two small-font lines; shared list layout sizes each row.
-  fui::TextStyle label = screen.theme().smallText;
+  props.valueInset = 8;  // air between the folder chevron and the row edge
+  // Finger-sized rows: the name in the body face (two lines for long titles),
+  // the detail line a size down beneath it, a 32 px icon in front.
+  fui::TextStyle label = screen.theme().bodyText;
   label.maxLines = 2;
   props.labelText = label;
-
-  // The trailing value here is just the short extension: skip the balanced
-  // 60%-band wrap cap and let both name lines run the full width before it.
+  props.subtitleText = screen.theme().smallText;
+  props.valueText = screen.theme().bodyText;
+  props.iconSize = 32;
+  // The value slot only ever holds the chevron: let the name use the full width.
   props.balanceWrappedLabelWithValue = false;
   syncListViewport(screen, props);
   // Prewarm the window at the final viewport (syncListViewport just applied
   // follow/clamping to nav.top) before the list resolves rows through the
   // provider.
-  prewarmRowGlyphs(nav.top);
 #if FREEINK_CAP_TOUCH
   if (mode == Mode::Books) configureSwipeDelete(screen, props);
 #endif

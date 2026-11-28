@@ -71,6 +71,12 @@ struct HomeHitLayout {
   int cardHeight = 0;
   int pageItems = 0;  // library cards per page
   int barTop = 0;     // bottom tab bar top edge
+  // Carousel home: the cover strip spans [listTop, stripBottom); the centred cover sits
+  // at [coverLeft, coverLeft + coverWidth), with its neighbours either side of it.
+  bool carousel = false;
+  int coverLeft = 0;
+  int coverWidth = 0;
+  int stripBottom = 0;
   bool valid = false;
 };
 
@@ -457,6 +463,10 @@ class BaseTheme {
   // Thumb generation height for home covers; 0 means use metrics.homeCoverHeight.
   // Themes with slots wider than 0.6 aspect override this so covers still fill.
   virtual int homeCoverThumbHeight(const GfxRenderer&) const { return 0; }
+  // Thumb generation height for the home library's covers; 0 means use
+  // metrics.homeCardCoverHeight. Applies to every book after the featured one, or to all
+  // of them when the home has no featured card (homeHitLayout().carousel).
+  virtual int homeLibraryThumbHeight(const GfxRenderer&) const { return 0; }
 
   // Shared constants and helpers for battery drawing (used by all themes)
   static constexpr int batteryPercentSpacing = 4;

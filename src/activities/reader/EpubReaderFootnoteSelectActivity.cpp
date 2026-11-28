@@ -8,8 +8,10 @@
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
+#include "fontIds.h"
 
 namespace {
+constexpr int PICCO_BACK_HEIGHT = 42;
 constexpr unsigned long WORD_REPEAT_START_MS = 500;
 constexpr unsigned long WORD_REPEAT_INTERVAL_MS = 500;
 }  // namespace
@@ -45,14 +47,63 @@ void EpubReaderFootnoteSelectActivity::performJump() {
   finish();
 }
 
+int EpubReaderFootnoteSelectActivity::backButtonTop() const {
+  const int width = renderer.getScreenWidth() / 3;
+  const int left = (renderer.getScreenWidth() - width) / 2;
+  const int bottom = renderer.getScreenHeight() - PICCO_BACK_HEIGHT;
+  for (int top = bottom; top >= 0; top -= PICCO_BACK_HEIGHT) {
+    const bool overlapsLink = std::any_of(footnoteLinks.begin(), footnoteLinks.end(), [&](const auto& entry) {
+      const auto& link = *entry.link;
+      const int x = link.x + marginLeft;
+      const int y = link.y + marginTop;
+      return x < left + width && x + link.width > left && y < top + PICCO_BACK_HEIGHT && y + link.height > top;
+    });
+    if (!overlapsLink) return top;
+  }
+  return bottom;
+}
+
 void EpubReaderFootnoteSelectActivity::drawHints() const {
+  if (BoardConfig::isPicco()) {
+    const int width = renderer.getScreenWidth() / 3;
+    const int x = (renderer.getScreenWidth() - width) / 2;
+    const int y = backButtonTop();
+    renderer.fillRect(x, y, width, PICCO_BACK_HEIGHT, false);
+    renderer.drawRect(x, y, width, PICCO_BACK_HEIGHT, true);
+    renderer.drawCenteredText(UI_10_FONT_ID, y + 10, tr(STR_ACTION_BACK));
+    return;
+  }
   const auto labels = mappedInput.mapDirectionalLabels(tr(STR_BACK), tr(STR_OPEN), tr(STR_DIR_LEFT), tr(STR_DIR_RIGHT),
                                                        tr(STR_DIR_UP), tr(STR_DIR_DOWN));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
 }
 
 void EpubReaderFootnoteSelectActivity::loop() {
-  if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
+  bool back = mappedInput.wasReleased(MappedInputManager::Button::Back);
+  if (BoardConfig::isPicco()) {
+    int x = 0;
+    int y = 0;
+    if (mappedInput.wasScreenTapped(x, y)) {
+      const int width = renderer.getScreenWidth() / 3;
+      const int left = (renderer.getScreenWidth() - width) / 2;
+      const int top = backButtonTop();
+      back = back || (x >= left && x < left + width && y >= top && y < top + PICCO_BACK_HEIGHT);
+      if (!back) {
+        constexpr int slop = 8;
+        for (int i = 0; i < static_cast<int>(footnoteLinks.size()); ++i) {
+          const auto* link = footnoteLinks[i].link;
+          const int lx = link->x + marginLeft;
+          const int ly = link->y + marginTop;
+          if (x >= lx - slop && x < lx + link->width + slop && y >= ly - slop && y < ly + link->height + slop) {
+            selected = i;
+            performJump();
+            return;
+          }
+        }
+      }
+    }
+  }
+  if (back) {
     ActivityResult result;
     result.isCancelled = true;
     setResult(std::move(result));
