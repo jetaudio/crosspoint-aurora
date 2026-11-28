@@ -40,14 +40,9 @@ class FrontlightPanelActivity final : public Activity, private UiAppHost {
   // orientation, touch, screenshot, sleep. This is the catalogue size; which of
   // them are laid out is a user setting (Settings -> Display -> Customise
   // Control Center), so the grid may be shorter or empty.
-  static constexpr int kTileCount = 6;
+  static constexpr int kTileCount = 7;
 
-  // fui::SliderRowProps and fui::TileGridProps embed a 324-byte fui::StyleSet,
-  // so the props the render path fills in live here instead of on the stack
-  // (AGENTS.md: locals stay under 256 bytes). The components take them by
-  // const reference and draw immediately, so one instance per call site is
-  // enough — every field either is reassigned on each use or keeps its
-  // constructed default.
+  // Keep the style sets off the render stack.
   freeink::ui::SliderRowProps rowProps;
   freeink::ui::TileGridProps gridProps;
   freeink::ui::TileGridItem gridItems[kTileCount];

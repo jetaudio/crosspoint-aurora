@@ -34,10 +34,6 @@ class HalClock {
   // Returns false if RTC is not available.
   bool localTime(struct tm& out) const;
 
-  // Get current local hour (0-23) and minute (0-59).
-  // Returns false if RTC is not available.
-  bool getTime(uint8_t& hour, uint8_t& minute) const;
-
   // Format the local time into a caller-provided buffer.
   // 24h mode produces "HH:MM" (needs >=6 bytes); 12h mode produces "H:MM AM"/"HH:MM PM" (needs >=9 bytes).
   // Returns false if RTC is not available.
@@ -47,6 +43,7 @@ class HalClock {
   // Unlike gettimeofday(), this survives a full power cut for as long as the RTC
   // keeps running. Returns false when there is no RTC or it reports its
   // oscillator stopped, i.e. the time cannot be trusted.
+  bool getTime(uint8_t& hour, uint8_t& minute) const;
   bool epochSeconds(uint32_t& out) const;
 
   // Sync the RTC from an NTP server. Requires WiFi to be connected.

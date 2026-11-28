@@ -70,8 +70,8 @@ void KeyActionsSettingsActivity::onEnter() {
 const char* KeyActionsSettingsActivity::headerTitle() const { return backHeader(StrId::STR_CAT_CONTROLS); }
 
 std::string KeyActionsSettingsActivity::valueText(const SettingInfo& setting) const {
-  if (setting.valuePtr == nullptr) return "";
-  const uint8_t value = SETTINGS.*(setting.valuePtr);
+  if (!setting.valuePtr && !setting.valueGetter) return "";
+  const uint8_t value = setting.valuePtr ? SETTINGS.*(setting.valuePtr) : setting.valueGetter();
   if (setting.type == SettingType::TOGGLE) {
     return I18N.get(value ? StrId::STR_STATE_ON : StrId::STR_STATE_OFF);
   }
@@ -91,10 +91,10 @@ void KeyActionsSettingsActivity::activateIndex(const int index) {
   if (index < 0 || index >= static_cast<int>(rows_.size())) return;
   nav.selected = index;
   const SettingInfo& setting = rows_[index];
-  if (setting.valuePtr == nullptr) return;
+  if (!setting.valuePtr && !setting.valueSetter) return;
   uint8_t CrossPointSettings::* const valuePtr = setting.valuePtr;
 
-  if (setting.type == SettingType::TOGGLE) {
+  if (setting.type == SettingType::TOGGLE && valuePtr) {
     SETTINGS.*valuePtr = SETTINGS.*valuePtr ? 0 : 1;
     SETTINGS.saveToFile();
     requestUpdate();
@@ -106,9 +106,14 @@ void KeyActionsSettingsActivity::activateIndex(const int index) {
   // Every row here is a long list of actions, so always the picker: cycling
   // twelve values one press at a time is not a way to change a binding.
   app.clearTapFlash();  // the popup repaints over the row; a flash would linger
+  const uint8_t value = valuePtr ? SETTINGS.*valuePtr : setting.valueGetter();
   optionPopup.show(setting.nameId, labels.data(), static_cast<int>(labels.size()),
-                   SETTINGS.*valuePtr % static_cast<uint8_t>(labels.size()), [this, valuePtr](int idx) {
-                     SETTINGS.*valuePtr = static_cast<uint8_t>(idx);
+                   value % static_cast<uint8_t>(labels.size()),
+                   [this, valuePtr, setter = setting.valueSetter](int idx) {
+                     if (valuePtr)
+                       SETTINGS.*valuePtr = static_cast<uint8_t>(idx);
+                     else
+                       setter(static_cast<uint8_t>(idx));
                      SETTINGS.saveToFile();
                      requestUpdate();
                    });

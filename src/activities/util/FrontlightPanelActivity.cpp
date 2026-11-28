@@ -1,5 +1,6 @@
 #include "FrontlightPanelActivity.h"
 
+#include <BlePageTurner.h>
 #include <FreeInkUIIcon.h>
 #include <GfxRenderer.h>
 #include <HalFrontlight.h>
@@ -16,7 +17,9 @@
 #include "components/UIThemeTokens.h"
 #include "components/icons/customListIcons.h"
 #include "components/icons/listIcons.h"
+#include "components/icons/readerToolbarIcons.h"
 #include "util/ScreenOrientation.h"
+#include "util/SlideSwitch.h"
 
 namespace fui = freeink::ui;
 
@@ -29,8 +32,8 @@ constexpr fui::ActionId ACTION_WARMTH_STEP = 5;
 constexpr fui::ActionId ACTION_TILE = 6;  // value = tile index
 
 // iOS-style geometry. The panel is a card hanging from the top of the screen:
-// a grabber, full-width slider pills, then a 2-column tile grid. The chrome
-// itself is fui::sheet / fui::sliderRow / fui::tileGrid; these constants only
+// a grabber, full-width slider pills, then a row of quick-setting icons. The chrome
+// itself is fui::sheet / fui::sliderRow; these constants only
 // size the bands, and computePanelBottom() mirrors them.
 constexpr int16_t kPanelSideMargin = 16;
 constexpr int16_t kGrabberHeight = 5;     // fui::SheetProps default, mirrored here
@@ -63,8 +66,11 @@ int visibleTiles(const MappedInputManager& input, int* out) {
   };
   int count = 0;
   for (int i = 0; i < static_cast<int>(std::size(flags)); ++i) {
-    if (SETTINGS.*(flags[i])) out[count++] = i;
+    const bool switchOwned = (i == 0 && slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_NIGHT_MODE)) ||
+                             (i == 3 && slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_TOUCH_CONTROLS));
+    if (!switchOwned && SETTINGS.*(flags[i])) out[count++] = i;
   }
+  if (bleturner::status().compiledIn) out[count++] = std::size(flags);
   return count;
 }
 
@@ -108,6 +114,7 @@ void FrontlightPanelActivity::onEnter() {
 }
 
 void FrontlightPanelActivity::persistLightSettings() {
+  if (!Frontlight.present()) return;
   // brightness/warmth are always restored unconditionally on boot (see
   // main.cpp), so they never diverge from SETTINGS at onEnter() — comparing
   // against SETTINGS here only fires on a genuine user change. lightOn has
@@ -133,7 +140,7 @@ void FrontlightPanelActivity::onBrightnessEvent(const fui::ActionEvent& event, v
   if (event.dragPermille < 0) return;
   self->brightness = std::max(MIN_BRIGHTNESS, percentFromPermille(event.dragPermille));
   Frontlight.setBrightness(self->brightness);
-  if (!self->lightOn) {
+  if (!self->lightOn && !slideSwitchOwnsLight()) {
     self->lightOn = true;
     self->lightOnChanged = true;
     Frontlight.setOn(true);
@@ -231,6 +238,13 @@ void FrontlightPanelActivity::runTile(const int idx) {
       requestActionAfterPanelClose(DEFERRED_SLEEP);
       close();
       break;
+    case 6:  // Bluetooth page turner
+      if (!bleturner::status().compiledIn) break;
+      SETTINGS.ble.enabled = !SETTINGS.ble.enabled;
+      if (!SETTINGS.ble.enabled) bleturner::switchOff();
+      SETTINGS.saveToFile();
+      requestUpdate();
+      break;
     default:
       break;
   }
@@ -243,7 +257,7 @@ void FrontlightPanelActivity::adjustBrightness(const int delta) {
   if (next == brightness) return;
   brightness = static_cast<uint8_t>(next);
   Frontlight.setBrightness(brightness);
-  if (!lightOn) {
+  if (!lightOn && !slideSwitchOwnsLight()) {
     lightOn = true;
     lightOnChanged = true;
     Frontlight.setOn(true);
@@ -314,8 +328,9 @@ void FrontlightPanelActivity::loop() {
     close();
     return;
   }
+  if (!Frontlight.present()) return;
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-    toggleLight();
+    if (!slideSwitchOwnsLight()) toggleLight();
     return;
   }
 
@@ -349,7 +364,7 @@ int FrontlightPanelActivity::computePanelBottom() const {
   y += fui::tileGridHeight(static_cast<uint16_t>(tileCount), kTileCols, kTileHeight, kTileGap);
   // The sheet's grabber band: content margin + grabber + air to the edge.
   // buildPanelScreen() feeds the same theme spacings into SheetProps.
-  y += tokens.spaceLg + kGrabberHeight + tokens.spaceLg + tokens.spaceMd;
+  y += 2 * (tokens.spaceLg + tokens.spaceMd) + kGrabberHeight;
   return y;
 }
 
@@ -401,10 +416,9 @@ void FrontlightPanelActivity::buildPanelScreen(UiScreen& screen) {
   // it. (No header: the panel is a floating card, and its own grabber says
   // what it is.)
   fui::SheetProps sheetProps;
-  // A roomy band above the bottom rule: the grabber gets a full spaceLg of
-  // air on both sides so the last row of content never crowds the sheet edge.
-  sheetProps.grabberMargin = theme.spaceLg;
-  sheetProps.grabberInset = static_cast<int16_t>(theme.spaceLg + theme.spaceMd);
+  // Keep equal padding above and below the grabber.
+  sheetProps.grabberMargin = static_cast<int16_t>(theme.spaceLg + theme.spaceMd);
+  sheetProps.grabberInset = sheetProps.grabberMargin;
   screen.sheet(sheetProps, static_cast<int16_t>(panelBottom));
   screen.insetContent(fui::Insets{0, kPanelSideMargin, 0, kPanelSideMargin});
 
@@ -424,7 +438,7 @@ void FrontlightPanelActivity::buildPanelScreen(UiScreen& screen) {
 
   if (Frontlight.present()) {
     addSliderRow(screen, tr(STR_BRIGHTNESS), brightness, ACTION_BRIGHTNESS, ACTION_BRIGHTNESS_STEP,
-                 /*showToggle=*/true);
+                 /*showToggle=*/!slideSwitchOwnsLight());
     if (Frontlight.hasColorTemperature()) {
       addSliderRow(screen, tr(STR_WARMTH), warmth, ACTION_WARMTH, ACTION_WARMTH_STEP, /*showToggle=*/false);
     }
@@ -435,7 +449,6 @@ void FrontlightPanelActivity::buildPanelScreen(UiScreen& screen) {
   // setting is currently on draws filled (StateChecked -> selected style). Only
   // the tiles the user kept are laid out, and each grid item's value stays the
   // tile id (not its grid position) so runTile() is unaffected by what is hidden.
-  static_assert(kTileCount == 6, "visibleTiles() writes up to six tile ids");
   int ids[kTileCount];
   const int tileCount = visibleTiles(mappedInput, ids);
   if (tileCount > 0) {
@@ -445,20 +458,23 @@ void FrontlightPanelActivity::buildPanelScreen(UiScreen& screen) {
         I18N.get(SCREEN_ORIENTATION_NAMES[SETTINGS.orientation % CrossPointSettings::ORIENTATION_COUNT]);
     const bool touchOn = SETTINGS.touchReaderControls != CrossPointSettings::TOUCH_READER_OFF;
 
-    const char* labels[kTileCount] = {tr(STR_NIGHT_MODE),     tr(STR_FORCE_REFRESH),     orientLabel,
-                                      tr(STR_TOUCH_TOGGLE),   tr(STR_SCREENSHOT_BUTTON), tr(STR_SLEEP)};
+    const char* labels[kTileCount] = {tr(STR_NIGHT_MODE),    tr(STR_FORCE_REFRESH),     orientLabel,
+                                      tr(STR_TOUCH_TOGGLE),  tr(STR_SCREENSHOT_BUTTON), tr(STR_SLEEP),
+                                      tr(STR_BT_PAGE_TURNER)};
     const fui::State states[kTileCount] = {
         SETTINGS.screenInverted ? fui::StateChecked : fui::StateNormal, fui::StateNormal, fui::StateNormal,
         // Filled when touch reader controls are OFF — the non-default,
         // attention-worthy state.
-        touchOn ? fui::StateNormal : fui::StateChecked, fui::StateNormal, fui::StateNormal};
+        touchOn ? fui::StateNormal : fui::StateChecked, fui::StateNormal, fui::StateNormal,
+        SETTINGS.ble.enabled ? fui::StateChecked : fui::StateNormal};
 
     for (int slot = 0; slot < tileCount; ++slot) {
       const int id = ids[slot];
       gridItems[slot].label = labels[id];
       gridItems[slot].value = static_cast<int16_t>(id);
       gridItems[slot].state = states[id];
-      gridItems[slot].icon = id == 3 ? GUI.checkboxIcon(touchOn) : fui::BitmapRef{};
+      gridItems[slot].icon =
+          id == 3 ? fui::bitmapFromIcon(touchOn ? icon_checkbox_on_32 : icon_checkbox_off_32) : fui::BitmapRef{};
     }
     gridProps.items = gridItems;
     gridProps.count = static_cast<uint16_t>(tileCount);

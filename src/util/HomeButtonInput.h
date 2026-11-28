@@ -19,6 +19,8 @@ enum class HomeButtonAction : uint8_t {
   // center sheet (its default hold). Appended so stored values keep meaning.
   Back,
   ControlCenter,
+  CreateClipping,
+  FileBrowser,
   Count
 };
 
