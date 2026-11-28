@@ -1,10 +1,16 @@
-# Onyx Picco / BOOX Tiles stock layout (read from a retail unit). CrossPoint
-# installs into the stock `app` (ota_0) slot and leaves the vendor bootloader,
-# otadata, NVS and the `safeboot` recovery partition untouched.
+# Onyx Picco / BOOX Tiles layout. The stock table (read from a retail unit) has a
+# single `app` (ota_0) slot of 0xE70000; CrossPoint splits it into two OTA slots
+# so the device can update itself (OTA / SD card). ota_0 keeps the stock offset
+# 0xE0000, so the stock web flasher and `pio run -t upload` still write there.
+# The vendor bootloader, otadata, NVS and the `safeboot` recovery partition are
+# untouched. Applying this table to a unit still on the stock table is a
+# one-time `esptool write_flash 0x8000 partitions.bin` (otadata seq 1 keeps
+# ota_0 selected).
 # Name,   Type, SubType,  Offset,   Size,     Flags
 nvs,      data, nvs,      0x9000,   0xC000,
 otadata,  data, ota,      0x15000,  0x2000,
 safeboot, app,  factory,  0x20000,  0xC0000,
-app,      app,  ota_0,    0xE0000,  0xE70000,
+app,      app,  ota_0,    0xE0000,  0x730000,
+app1,     app,  ota_1,    0x810000, 0x740000,
 spiffs,   data, spiffs,   0xF50000, 0x80000,
 coredump, data, coredump, 0xFD0000, 0x10000,

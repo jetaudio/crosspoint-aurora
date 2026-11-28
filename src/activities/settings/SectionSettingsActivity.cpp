@@ -10,6 +10,7 @@
 #include <Logging.h>
 #include <Memory.h>
 #include <WiFi.h>
+#include <esp_ota_ops.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -225,10 +226,10 @@ void SectionSettingsActivity::rebuildSettings() {
   addAction(SettingsSection::Network, StrId::STR_PLUGINS, SettingAction::Plugins);
 
   // OTA fetches this board's own release asset (see OtaUpdater); boards whose
-  // asset isn't published yet just report no update available. The Picco's
-  // stock layout has one app slot (partitions_picco.csv), so it cannot update
-  // itself either way.
-  if (!BoardConfig::isPicco()) {
+  // asset isn't published yet just report no update available. A Picco still on
+  // the stock single-slot partition table has no inactive slot to write into,
+  // so the entries stay hidden until partitions_picco.csv has been applied.
+  if (!BoardConfig::isPicco() || esp_ota_get_next_update_partition(nullptr) != nullptr) {
     addAction(SettingsSection::General, StrId::STR_CHECK_UPDATES, SettingAction::CheckForUpdates);
     addAction(SettingsSection::General, StrId::STR_SD_FIRMWARE_UPDATE, SettingAction::SdFirmwareUpdate);
   }
