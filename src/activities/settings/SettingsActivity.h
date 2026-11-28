@@ -1,5 +1,6 @@
 #pragma once
 #include <I18n.h>
+#include <VectorFontSupport.h>
 
 #include <functional>
 #include <span>
@@ -34,6 +35,7 @@ enum class SettingAction {
   BatteryMonitor,
   Plugins,
   KeyboardLayouts,
+  UiFont,
   HomeButton,
   ControlsPower,
   ControlsFront,

@@ -1,6 +1,7 @@
 #include "Section.h"
 
 #include <BufferedFile.h>
+#include <ComplexShaper.h>
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
 #include <HalMemory.h>
@@ -92,7 +93,11 @@ namespace {
 // v78: An inline element styled `display: block` starts and ends its own line.
 // v79: A heading split that way sits one line higher.
 // v80: ...and keeps its bottom margin, so it stands clear of the first paragraph.
-constexpr uint8_t SECTION_FILE_VERSION = 81;
+// v81: Digits 0-9 can open a chapter as drop caps.
+// v82: Upstream: Indic text is measured as shaped glyphs (TextBlocks store each
+//      complex-script word's drawn form), and book-embedded @font-face fonts
+//      (publisherFonts joins the header).
+constexpr uint8_t SECTION_FILE_VERSION = 82;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects
@@ -111,85 +116,166 @@ constexpr uint8_t SECTION_FILE_INCOMPLETE_VERSION = 0;
 // Derived so the pairing can't be forgotten: 0xFE for v28, 0xFD for v29, ...
 constexpr uint8_t SECTION_FILE_PARTIAL_VERSION = 0xFE - (SECTION_FILE_VERSION - 28);
 constexpr uint32_t HEADER_SIZE =
+
     sizeof(uint8_t) + sizeof(int) + sizeof(float) + sizeof(bool) + sizeof(uint8_t) + sizeof(uint16_t) +
+
     sizeof(uint16_t) + sizeof(uint16_t) + sizeof(bool) + sizeof(bool) + sizeof(uint8_t) + sizeof(bool) + sizeof(bool) +
+
     sizeof(bool) + sizeof(int) + sizeof(uint8_t) /* paragraphIndentSpaces */ + sizeof(int8_t) + sizeof(uint8_t) +
-    sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t);
+
+    sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t) +
+    sizeof(uint8_t) /* publisherFonts */;
+
 // startBuild() drops the rebuildable font caches only below this headroom. The default heap
+
 // includes PSRAM where present, so PSRAM boards keep their caches across chapter builds.
+
 constexpr size_t BUILD_FONT_RELEASE_MIN_FREE = 96 * 1024;
+
 constexpr size_t BUILD_FONT_RELEASE_MIN_BLOCK = 48 * 1024;
 
+
+
 // Forwards to `out`, but asks `onChunk` before each write; a false answer fails the write,
+
 // which makes ZipFile::readFileToStream abort the inflate.
+
 class ChunkHookPrint final : public Print {
+
   Print& out;
+
   const std::function<bool()>& onChunk;
 
+
+
  public:
+
   bool aborted = false;
+
   ChunkHookPrint(Print& out, const std::function<bool()>& onChunk) : out(out), onChunk(onChunk) {}
+
   size_t write(const uint8_t b) override { return write(&b, 1); }
+
   size_t write(const uint8_t* buf, const size_t len) override {
+
     if (aborted || !onChunk()) {
+
       aborted = true;
+
       return 0;
+
     }
+
     return out.write(buf, len);
+
   }
+
 };
 
+
+
 // Inflate one spine item from the zip into `path`, retrying SD timing hiccups. Leaves no file
+
 // behind on failure. Uses only the zip and storage, so it is safe off the render task.
+
 bool inflateItemToFile(const Epub& epub, const std::string& href, const std::string& path,
+
                        const std::function<bool()>& onChunk) {
+
   for (int attempt = 0; attempt < 3; attempt++) {
+
     if (attempt > 0) {
+
       LOG_DBG("SCT", "Retrying stream (attempt %d)...", attempt + 1);
+
       delay(50);  // Brief delay before retry
+
     }
+
+
 
     // Remove any incomplete file from previous attempt before retrying
+
     if (Storage.exists(path.c_str())) {
+
       Storage.remove(path.c_str());
+
     }
+
+
 
     HalFile out;
+
     if (!Storage.openFileForWrite("SCT", path, out)) {
+
       continue;
+
     }
+
     // Larger chunks mean far fewer SD writes inflating the HTML; a 1KB chunk turned a 584KB
+
     // single-spine novel into ~570 tiny writes (multi-second). 8KB keeps the transient buffers
+
     // small while cutting the write count 8x.
+
     bool streamed;
+
     bool aborted = false;
+
     if (onChunk) {
+
       ChunkHookPrint hooked(out, onChunk);
+
       streamed = epub.readItemContentsToStream(href, hooked, 8192);
+
       aborted = hooked.aborted;
+
     } else {
+
       streamed = epub.readItemContentsToStream(href, out, 8192);
+
     }
+
     const uint32_t fileSize = out.size();
+
     // Explicitly close() file before calling Storage.remove()
+
     out.close();
 
+
+
     if (streamed) {
+
       LOG_DBG("SCT", "Streamed HTML to %s (%u bytes)", path.c_str(), (unsigned)fileSize);
+
       return true;
+
     }
+
     // If streaming failed, remove the incomplete file immediately
+
     if (Storage.exists(path.c_str())) {
+
       Storage.remove(path.c_str());
+
     }
+
     if (aborted) {
+
       LOG_DBG("SCT", "Inflate of %s cancelled", path.c_str());
+
       return false;
+
     }
+
     LOG_DBG("SCT", "Removed incomplete temp file after failed attempt");
+
   }
+
   LOG_ERR("SCT", "Failed to stream item contents to temp file after retries");
+
   return false;
+
 }
 }  // namespace
 
@@ -255,7 +341,8 @@ void Section::writeSectionFileHeader(const ReaderRenderSpec& spec) {
                                    sizeof(spec.embeddedStyle) + sizeof(spec.imageRendering) +
                                    sizeof(spec.focusReadingEnabled) + sizeof(spec.dropCapCacheKey()) +
                                    sizeof(spec.smallCapsFirstLine) + sizeof(renderer.getDropCapFontId()) +
-                                   sizeof(spec.characterSpacing) + sizeof(spec.wordSpacingPercent) + sizeof(uint32_t) +
+                                   sizeof(spec.characterSpacing) + sizeof(spec.wordSpacingPercent) +
+                                   sizeof(spec.publisherFonts) + sizeof(uint32_t) +
                                    sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t),
                 "Header size mismatch");
   // Written as the incomplete sentinel; finalizeBuild() patches it to
@@ -280,6 +367,7 @@ void Section::writeSectionFileHeader(const ReaderRenderSpec& spec) {
   serialization::writePod(file, renderer.getDropCapFontId());
   serialization::writePod(file, spec.characterSpacing);
   serialization::writePod(file, spec.wordSpacingPercent);
+  serialization::writePod(file, spec.publisherFonts);
   serialization::writePod(file, pageCount);  // Placeholder for page count (will be initially 0, patched later)
   serialization::writePod(file, static_cast<uint32_t>(0));  // Placeholder for LUT offset (patched later)
   serialization::writePod(file, static_cast<uint32_t>(0));  // Placeholder for anchor map offset (patched later)
@@ -322,6 +410,7 @@ bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
     int fileDropCapFontId;
     int8_t fileCharacterSpacing;
     uint8_t fileWordSpacingPercent;
+    PublisherFonts filePublisherFonts;
     serialization::readPod(file, fileFontId);
     serialization::readPod(file, fileLineCompression);
     serialization::readPod(file, fileExtraParagraphSpacing);
@@ -338,6 +427,7 @@ bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
     serialization::readPod(file, fileDropCapFontId);
     serialization::readPod(file, fileCharacterSpacing);
     serialization::readPod(file, fileWordSpacingPercent);
+    serialization::readPod(file, filePublisherFonts);
 
     if (spec.fontId != fileFontId || spec.lineCompression != fileLineCompression ||
         spec.extraParagraphSpacing != fileExtraParagraphSpacing ||
@@ -347,7 +437,7 @@ bool Section::loadSectionFile(const ReaderRenderSpec& spec) {
         spec.imageRendering != fileImageRendering || spec.focusReadingEnabled != fileFocusReadingEnabled ||
         spec.dropCapCacheKey() != fileDropCapKey || spec.smallCapsFirstLine != fileSmallCapsFirstLine ||
         renderer.getDropCapFontId() != fileDropCapFontId || spec.characterSpacing != fileCharacterSpacing ||
-        spec.wordSpacingPercent != fileWordSpacingPercent) {
+        spec.wordSpacingPercent != fileWordSpacingPercent || spec.publisherFonts != filePublisherFonts) {
       file.close();
       LOG_ERR("SCT", "Deserialization failed: Parameters do not match");
       clearCache();
@@ -574,7 +664,9 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
 
   ctx->parser->setTextSpacing(spec.characterSpacing, spec.wordSpacingPercent);
   ctx->parser->setParagraphIndentSpaces(spec.paragraphIndentSpaces);
+  ctx->parser->setPublisherFonts(spec.publisherFonts);
   Hyphenator::setPreferredLanguage(epub->getLanguage());
+  ComplexShaper::setDocumentLanguage(epub->getLanguage().c_str());
   build_ = std::move(ctx);
 
   if (!build_->parser->beginParse()) {

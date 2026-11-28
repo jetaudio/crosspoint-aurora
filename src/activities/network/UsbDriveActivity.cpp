@@ -14,8 +14,12 @@ namespace fui = freeink::ui;
 
 void UsbDriveActivity::onEnter() {
   Activity::onEnter();
-  resetUi();
-  app.setScreen(&UsbDriveActivity::driveScreen, this);
+  {
+    RenderLock lock;
+    sdFontSystem.releaseForStorage(renderer);
+    resetUi();
+    app.setScreen(&UsbDriveActivity::driveScreen, this);
+  }
 
   // Show the safety instructions before giving the raw SD card to the USB host.
   requestUpdateAndWait();

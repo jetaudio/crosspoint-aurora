@@ -385,6 +385,10 @@ BatteryMonitor::Status HalPowerManager::getPiccoBatteryStatus() const {
   return status;
 }
 #endif
+bool HalPowerManager::readBatteryPercentage(uint16_t& percent) const {
+  static const BatteryMonitor battery;
+  return battery.readPercentageChecked(percent);
+}
 
 uint16_t HalPowerManager::getBatteryPercentage() const {
 #if FREEINK_DEVICE_PICCO

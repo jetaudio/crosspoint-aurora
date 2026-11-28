@@ -87,6 +87,7 @@ class ClipSelectionActivity final : public Activity {
   Rect actionRect() const;
   Rect tapPagerRect() const;
   int selectionTop() const;
+  int selectionBottom() const;
   int textOffset() const;
   int textXOffset() const;
   void cancel();

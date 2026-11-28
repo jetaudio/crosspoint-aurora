@@ -241,6 +241,15 @@ int SdCardFontSystem::resolveFontId(const char* familyName, uint8_t /*pointSize*
   return 0;
 }
 
+void SdCardFontSystem::releaseForStorage(GfxRenderer& renderer) {
+#if CROSSPOINT_VECTOR_FONTS
+  loadTtfDropCap(renderer, "");
+  unloadTtf(renderer);
+#else
+  (void)renderer;
+#endif
+}
+
 #if CROSSPOINT_VECTOR_FONTS
 
 #if FREEINK_DEVICE_PICCO
@@ -290,7 +299,7 @@ int SdCardFontSystem::loadTtfDropCap(GfxRenderer& renderer, const char* name) {
 
   // Keep one stream open for the decorative capitals. Use the regular face;
   // the same FreeType renderer as the body produces outlines at drop-cap size.
-  const auto* regular = family->findFile();
+  const auto* regular = family->findFile(/*size=*/0, /*style=*/0);  // vector files are size-free
   char path[SdCardFontFamilyInfo::PATH_BUFFER_SIZE];
   if (!regular || !family->filePath(*regular, path, sizeof(path))) return 0;
   dropCapTtfFile_ = Storage.open(path);

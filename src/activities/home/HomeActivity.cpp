@@ -21,6 +21,7 @@
 #include "components/PiccoTapPager.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#include "util/BookProgress.h"
 
 namespace {
 // "/books" and "/.books" are the same shelf under two names. When the folder

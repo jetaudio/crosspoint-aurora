@@ -50,6 +50,10 @@ class SdCardFontSystem {
   /// settings UI).
   const SdCardFontRegistry& dropCapRegistry() const { return registry_; }
 
+  /// Drop every loaded SD font before another route (web server, USB drive)
+  /// can replace or delete the files they stream from. ensureLoaded() reloads.
+  void releaseForStorage(GfxRenderer& renderer);
+
 #if FREEINK_DEVICE_PICCO
   bool hasReaderTtf() const { return ttfFontId_ != 0; }
   void releaseForUsbDrive(GfxRenderer& renderer);

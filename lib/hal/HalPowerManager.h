@@ -86,6 +86,9 @@ class HalPowerManager {
   // NON-zero percentage. Voltage is the quantity that actually predicts the
   // cutoff, so the low-battery shutdown watches both.
   uint16_t getBatteryMillivolts() const;
+  // One fresh reading. False when the battery cannot be read, which
+  // getBatteryPercentage() reports as its last value or 0.
+  bool readBatteryPercentage(uint16_t& percent) const;
 
   // RAII helper class to manage power saving locks
   // Usage: create an instance of Lock in a scope to disable power saving, for example when running a task that needs
