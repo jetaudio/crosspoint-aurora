@@ -30,7 +30,6 @@ class FontCacheManager {
   // Recommended lookahead depth for idle prewarming. TTF fonts on PSRAM
   // accumulate glyphs across multiple pages; built-in fonts use 1.
   int getIdleLookaheadPages(int fontId) const;
-  void resetStats();
 
   // Scan-mode API: called by GfxRenderer::drawText() during scan pass
   bool isScanning() const;

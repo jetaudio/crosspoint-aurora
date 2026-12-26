@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "CjkBreaks.h"
+#include "ReaderRenderSpec.h"
 #include "TokenBoundary.h"
 #include "hyphenation/HyphenationCommon.h"
 #include "hyphenation/Hyphenator.h"
@@ -116,16 +117,17 @@ std::vector<size_t> explicitHyphenBreakByteOffsets(const std::string& text, cons
     if (cp == 0) break;
 
     if (TokenBoundary::allowsBreakAfterExplicitHyphen(cp)) {
+      uint32_t nextCp = 0;
       while (ptr < end) {
         const auto* const nextStart = ptr;
-        const uint32_t nextCp = utf8NextCodepoint(&ptr);
+        nextCp = utf8NextCodepoint(&ptr);
         if (!TokenBoundary::allowsBreakAfterExplicitHyphen(nextCp)) {
           ptr = nextStart;
           break;
         }
       }
 
-      if (hasLeadingContent && ptr < end) {
+      if (hasLeadingContent && ptr < end && !CjkBreaks::isNoBreakBeforeCjkPunctuation(nextCp)) {
         breakOffsets.push_back(static_cast<size_t>(ptr - start));
       }
       hasLeadingContent = true;
@@ -195,6 +197,13 @@ uint16_t measureWordWidth(const GfxRenderer& renderer, const int fontId, const s
 bool endsWithBreakableHyphen(const std::string_view token) {
   if (token.empty()) return false;
   return TokenBoundary::allowsBreakAfterExplicitHyphen(lastCodepoint(token));
+}
+
+// True when a glued boundary after a hyphen/dash allows a line break before `nextToken`.
+// Closing punctuation (e.g., '.' after a closing em dash) must stay attached to the dash.
+bool allowsBreakAfterPreviousHyphen(const std::string_view prevToken, const std::string_view nextToken) {
+  return endsWithBreakableHyphen(prevToken) && !nextToken.empty() &&
+         !CjkBreaks::isNoBreakBeforeCjkPunctuation(firstCodepoint(nextToken));
 }
 
 // Focus Reading renders the first `focusBoundary` bytes of a token bold and the rest at the
@@ -500,7 +509,7 @@ void ParsedText::addWord(std::string word, const EpdFontFamily::Style fontStyle,
   // previous one in the source) may be turned into a gap-less break opportunity. When real
   // whitespace separated the two words, that space is content and must be rendered: Korean
   // is a space-delimited script written in Hangul, which utf8IsCjkBreakable() covers.
-  if (attachToPrevious && !words.empty() && endsWithBreakableHyphen(wordStore.view(words.back()))) {
+  if (attachToPrevious && !words.empty() && allowsBreakAfterPreviousHyphen(wordStore.view(words.back()), word)) {
     effectiveAttachToPrevious = true;
     effectiveNoSpaceBefore = true;
   } else if (attachToPrevious && !words.empty() &&
@@ -684,7 +693,7 @@ void ParsedText::addWord(std::string word, const EpdFontFamily::Style fontStyle,
       // character, continues=true + noSpaceBefore=true records a breakable attachment: it may wrap,
       // but when it stays on the line it receives kerning only, never a space or justification.
       const bool breakAfterPrev =
-          !isFirstSegment && !words.empty() && endsWithBreakableHyphen(wordStore.view(words.back()));
+          !isFirstSegment && !words.empty() && allowsBreakAfterPreviousHyphen(wordStore.view(words.back()), segment);
       processSegment(segment, inWordSegment, isFirstSegment ? effectiveAttachToPrevious : true,
                      isFirstSegment ? effectiveNoSpaceBefore : breakAfterPrev);
 
@@ -699,7 +708,7 @@ void ParsedText::addWord(std::string word, const EpdFontFamily::Style fontStyle,
   size_t segmentLen = end - segmentStart;
   std::string_view segment(reinterpret_cast<const char*>(segmentStart), segmentLen);
   const bool breakAfterPrev =
-      !isFirstSegment && !words.empty() && endsWithBreakableHyphen(wordStore.view(words.back()));
+      !isFirstSegment && !words.empty() && allowsBreakAfterPreviousHyphen(wordStore.view(words.back()), segment);
   processSegment(segment, inWordSegment, isFirstSegment ? effectiveAttachToPrevious : true,
                  isFirstSegment ? effectiveNoSpaceBefore : breakAfterPrev);
   if (wordStartsRtl) {
@@ -748,16 +757,14 @@ void ParsedText::setRubyGroupAt(size_t startIndex, size_t count, const std::stri
   }
 }
 
-void ParsedText::ensureRubyCapacity() {
-  // No-op: rubyTexts is a std::deque (chunked growth, no capacity to pre-reserve
-  // and no large contiguous reallocation to avoid). Kept for call-site stability.
-}
-
 int ParsedText::resolveFirstLineIndent(const bool isFirstLine, const GfxRenderer& renderer, const int fontId) const {
   if (firstLineConsumed || !isFirstLine || !isNaturalAlign) {
     return 0;
   }
   if (blockStyle.textIndentDefined && blockStyle.textIndent < 0) return blockStyle.textIndent;
+  if (paragraphIndentSpaces == PARAGRAPH_INDENT_BOOK_STYLE) {
+    return blockStyle.textIndentDefined ? blockStyle.textIndent : 0;
+  }
   if (paragraphIndentSpaces == 0) return 0;
   return scaleSpace(renderer.getSpaceWidth(fontId, EpdFontFamily::REGULAR), wordSpacingPercent) * paragraphIndentSpaces;
 }
@@ -798,11 +805,11 @@ static uint32_t smallCapsUpperCp(uint32_t cp) {
     if ((cp >= 0x0139 && cp <= 0x0148) || (cp >= 0x0179 && cp <= 0x017E)) return (cp & 1) ? cp : cp - 1;
     return cp;
   }
-  if (cp == 0x01A1) return 0x01A0;                                 // ơ → Ơ
-  if (cp == 0x01B0) return 0x01AF;                                 // ư → Ư
+  if (cp == 0x01A1) return 0x01A0;                                  // ơ → Ơ
+  if (cp == 0x01B0) return 0x01AF;                                  // ư → Ư
   if (cp >= 0x1EA0 && cp <= 0x1EFF) return (cp & 1) ? cp - 1 : cp;  // Vietnamese tone marks
-  if (cp >= 0x0430 && cp <= 0x044F) return cp - 0x20;              // Cyrillic а–я
-  if (cp >= 0x0450 && cp <= 0x045F) return cp - 0x50;             // Cyrillic ѐ–џ
+  if (cp >= 0x0430 && cp <= 0x044F) return cp - 0x20;               // Cyrillic а–я
+  if (cp >= 0x0450 && cp <= 0x045F) return cp - 0x50;               // Cyrillic ѐ–џ
   return cp;
 }
 static std::string smallCapsUppercase(const std::string& in) {
@@ -1025,6 +1032,11 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int fo
       (blockStyle.isRtl ? blockStyle.alignment == CssTextAlign::Right : blockStyle.alignment == CssTextAlign::Left);
 
   const int pageWidth = viewportWidth;
+  // The drop-cap breaker lays out every line at one set of widths, so there the
+  // book's ::first-line small caps go through the reader's own first-line caps.
+  if (dropCap_ && firstLineSmallCaps && !paragraphStartEmitted) smallCapsFirstLine_ = true;
+  const bool styleFirstLine = firstLineSmallCaps && !paragraphStartEmitted && !dropCap_ && !smallCapsFirstLine_;
+  if (styleFirstLine) markFirstLineCandidates(renderer, fontId, pageWidth);
   auto wordWidths = calculateWordWidths(renderer, fontId);
 
   std::vector<size_t> lineBreakIndices;
@@ -1033,7 +1045,14 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int fo
     // breaker can take neither, so lay these out line-by-line with the greedy breaker.
     lineBreakIndices =
         computeDropCapLineBreaks(renderer, fontId, pageWidth, wordWidths, wordContinues, hyphenationEnabled);
+  } else if (styleFirstLine) {
+    // ::first-line styling changes the first line's widths: break that line alone with them,
+    // then lay out the rest unstyled below.
+    lineBreakIndices =
+        computeHyphenatedLineBreaks(renderer, fontId, pageWidth, wordWidths, wordContinues, wordNoSpaceBefore, 1);
+    clearFirstLineMarksFrom(lineBreakIndices.front());
   } else if (hyphenationEnabled || maxLines != SIZE_MAX) {
+    // Bounded layout must leave words beyond the emitted lines unsplit for a later width.
     lineBreakIndices = computeHyphenatedLineBreaks(renderer, fontId, pageWidth, wordWidths, wordContinues,
                                                    wordNoSpaceBefore, maxLines);
   } else {
@@ -1101,8 +1120,12 @@ void ParsedText::layoutAndExtractLines(const GfxRenderer& renderer, const int fo
       const size_t rtConsumed = std::min(consumed, rubyTexts.size());
       rubyTexts.erase(rubyTexts.begin(), rubyTexts.begin() + rtConsumed);
     }
+    if (styleFirstLine && maxLines > 1) {
+      layoutAndExtractLines(renderer, fontId, viewportWidth, processLine, includeLastLine, characterSpacing,
+                            wordSpacingPercent, maxLines == SIZE_MAX ? SIZE_MAX : maxLines - 1, stopRequested);
+    }
   }
-  dropCap_ = nullptr;          // borrowed for this pass only
+  dropCap_ = nullptr;           // borrowed for this pass only
   smallCapsFirstLine_ = false;  // one line per pass; the parser re-arms per chapter
 }
 
@@ -1177,8 +1200,27 @@ int ParsedText::calculateRubyExtraEndOffset(const size_t lineStartIdx, const siz
   return delta - (delta * (2 * m - 1)) / (2 * m);
 }
 
+// Marks the leading words that could fit on the first line in small caps, plus one,
+// so the marks reach past wherever the line breaker ends the line.
+void ParsedText::markFirstLineCandidates(const GfxRenderer& renderer, const int fontId, const int pageWidth) {
+  int width = 0;
+  for (size_t i = 0; i < words.size(); ++i) {
+    wordSizeSlots[i] |= FIRST_LINE_SMALL_CAPS_FLAG;
+    if (width > pageWidth) break;
+    width += measureFocusWordWidth(renderer, wordFontId(i, fontId), wordAt(i), getWordStyleAt(i), wordFocusBoundary[i],
+                                   blockStyle.characterSpacing, wordSpacingPercent);
+  }
+}
+
+// Drops the ::first-line mark from the words that did not fit on the first line.
+void ParsedText::clearFirstLineMarksFrom(const size_t firstLineEnd) {
+  for (size_t i = firstLineEnd; i < wordSizeSlots.size(); ++i) {
+    wordSizeSlots[i] &= static_cast<uint8_t>(~FIRST_LINE_SMALL_CAPS_FLAG);
+  }
+}
+
 int ParsedText::wordFontId(const size_t wordIndex, const int blockFontId) const {
-  const uint8_t slot = wordSizeSlots[wordIndex] & ~TextBlock::SMALL_CAPS_SLOT_FLAG;
+  const uint8_t slot = wordSizeSlots[wordIndex] & ~SLOT_FLAGS;
   return slot == 0 || sizeSlotFontIds[slot] == 0 ? blockFontId : sizeSlotFontIds[slot];
 }
 
@@ -2093,7 +2135,8 @@ void ParsedText::extractLine(const size_t breakIndex, const int pageWidth, const
         if (slot > TextBlock::MAX_WORD_FONTS) slot = 0;
         if (slot > 0) fonts[slot - 1] = wordFont;
       }
-      slots[i] = static_cast<uint8_t>(slot | (wordSizeSlots[logical] & TextBlock::SMALL_CAPS_SLOT_FLAG));
+      slots[i] =
+          static_cast<uint8_t>(slot | ((wordSizeSlots[logical] & SLOT_FLAGS) ? TextBlock::SMALL_CAPS_SLOT_FLAG : 0));
       mixed = mixed || slots[i] != 0;
     }
     return !mixed || block.setWordFonts(slots, fonts);

@@ -16,6 +16,8 @@
 #include "ReaderFontSizes.h"
 #include "ReaderLineSpacing.h"
 #include "SdCardFontSystem.h"
+#include "SettingLabels.h"
+#include "SettingsList.h"
 #include "TextSettingsPreview.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -23,18 +25,10 @@
 namespace fui = freeink::ui;
 
 namespace {
-constexpr StrId STROKE_WEIGHT_IDS[] = {StrId::STR_WEIGHT_THINNEST, StrId::STR_WEIGHT_THIN, StrId::STR_WEIGHT_NORMAL,
-                                       StrId::STR_WEIGHT_THICK, StrId::STR_WEIGHT_THICKEST};
-
 constexpr StrId WORD_SPACING_IDS[] = {StrId::STR_SPACING_50_PERCENT,  StrId::STR_SPACING_75_PERCENT,
                                       StrId::STR_SPACING_100_PERCENT, StrId::STR_SPACING_125_PERCENT,
                                       StrId::STR_SPACING_150_PERCENT, StrId::STR_SPACING_175_PERCENT,
                                       StrId::STR_SPACING_200_PERCENT};
-constexpr StrId CHARACTER_SPACING_IDS[] = {StrId::STR_SPACING_MINUS_2, StrId::STR_SPACING_MINUS_1,
-                                           StrId::STR_SPACING_ZERO, StrId::STR_SPACING_PLUS_1,
-                                           StrId::STR_SPACING_PLUS_2};
-constexpr StrId ALIGNMENT_IDS[] = {StrId::STR_JUSTIFY, StrId::STR_ALIGN_LEFT, StrId::STR_CENTER, StrId::STR_ALIGN_RIGHT,
-                                   StrId::STR_BOOK_S_STYLE};
 constexpr int MARGIN_MIN = CrossPointSettings::SCREEN_MARGIN_MIN;
 constexpr int MARGIN_MAX = CrossPointSettings::SCREEN_MARGIN_MAX;
 constexpr int MARGIN_STEP = CrossPointSettings::SCREEN_MARGIN_STEP;
@@ -83,7 +77,7 @@ StrId TextSettingsActivity::rowLabel(const Row row) {
     case Row::ScreenMargin:
       return StrId::STR_SCREEN_MARGIN;
     case Row::Alignment:
-      return StrId::STR_ALIGNMENT;
+      return StrId::STR_PARA_ALIGNMENT;
     case Row::ParaIndentation:
       return StrId::STR_PARAGRAPH_INDENTATION;
     case Row::ParaSpacing:
@@ -127,9 +121,8 @@ uint8_t CrossPointSettings::* TextSettingsActivity::rowToggle(const Row row) {
 // The face first, then how the page around it is set; the two fine-spacing
 // rows close the group because they are touched least.
 void TextSettingsActivity::rebuildRows() {
-  rows_.assign({Row::Font, Row::StrokeWeight, Row::AntiAliasing, Row::LineSpacing, Row::ScreenMargin,
-                Row::Alignment, Row::ParaIndentation, Row::ParaSpacing, Row::Hyphenation, Row::WordSpacing,
-                Row::CharacterSpacing});
+  rows_.assign({Row::Font, Row::StrokeWeight, Row::AntiAliasing, Row::LineSpacing, Row::ScreenMargin, Row::Alignment,
+                Row::ParaIndentation, Row::ParaSpacing, Row::Hyphenation, Row::WordSpacing, Row::CharacterSpacing});
 
   rowValues_.assign(rows_.size(), std::string());
   rowItems_.assign(rows_.size(), fui::ListItem{});
@@ -298,23 +291,19 @@ void TextSettingsActivity::activateRow(const Row row) {
       break;
     }
     case Row::Alignment:
-      optionPopup_.show(StrId::STR_ALIGNMENT, ALIGNMENT_IDS, static_cast<int>(std::size(ALIGNMENT_IDS)),
+      optionPopup_.show(StrId::STR_PARA_ALIGNMENT, ALIGNMENT_IDS, static_cast<int>(std::size(ALIGNMENT_IDS)),
                         SETTINGS.paragraphAlignment, [](int idx) {
                           SETTINGS.paragraphAlignment = static_cast<uint8_t>(idx);
                           SETTINGS.saveToFile();
                         });
       break;
-    case Row::ParaIndentation: {
-      std::vector<std::string> options;
-      options.reserve(6);
-      options.push_back(tr(STR_STATE_OFF));
-      for (int spaces = 1; spaces <= 5; ++spaces) options.push_back(std::to_string(spaces));
-      optionPopup_.show(StrId::STR_PARAGRAPH_INDENTATION, options, SETTINGS.paragraphIndentSpaces, [](int idx) {
-        SETTINGS.paragraphIndentSpaces = static_cast<uint8_t>(idx);
-        SETTINGS.saveToFile();
-      });
+    case Row::ParaIndentation:
+      optionPopup_.show(StrId::STR_PARAGRAPH_INDENTATION, paragraphIndentOptionLabels(),
+                        paragraphIndentToMenuIndex(SETTINGS.paragraphIndentSpaces), [](int idx) {
+                          SETTINGS.paragraphIndentSpaces = paragraphIndentFromMenuIndex(static_cast<uint8_t>(idx));
+                          SETTINGS.saveToFile();
+                        });
       break;
-    }
     case Row::WordSpacing: {
       const int cur = (std::clamp<int>(SETTINGS.wordSpacing, WORD_SPACING_MIN, WORD_SPACING_MAX) - WORD_SPACING_MIN) /
                       WORD_SPACING_STEP;
@@ -356,6 +345,7 @@ std::string TextSettingsActivity::rowValueText(const Row row) const {
       return v < std::size(ALIGNMENT_IDS) ? I18N.get(ALIGNMENT_IDS[v]) : I18N.get(StrId::STR_JUSTIFY);
     }
     case Row::ParaIndentation: {
+      if (SETTINGS.paragraphIndentSpaces == PARAGRAPH_INDENT_BOOK_STYLE) return tr(STR_BOOK_S_STYLE);
       const int spaces = std::clamp<int>(SETTINGS.paragraphIndentSpaces, 0, 5);
       return spaces == 0 ? tr(STR_STATE_OFF) : std::to_string(spaces);
     }

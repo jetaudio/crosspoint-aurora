@@ -5,7 +5,7 @@
 #include <atomic>
 
 // Host unit tests build this without FreeRTOS; there is only one thread to lend to.
-#if __has_include(<freertos/FreeRTOS.h>)
+#ifdef ESP_PLATFORM
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #define BUILDSCRATCH_TASK_AWARE 1

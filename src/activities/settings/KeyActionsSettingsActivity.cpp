@@ -22,7 +22,10 @@ namespace {
 // fewer) needs no edit here.
 const std::vector<StrId>& rowNames() {
   static const std::vector<StrId> rows = [] {
-    std::vector<StrId> v(std::begin(home_button::GESTURE_LABELS), std::end(home_button::GESTURE_LABELS));
+    std::vector<StrId> v;
+#if FREEINK_CAP_TOUCH
+    v.assign(std::begin(home_button::GESTURE_LABELS), std::end(home_button::GESTURE_LABELS));
+#endif
     for (const ConfigurableKey& key : CONFIGURABLE_KEYS) {
       v.push_back(key.tapName);
       v.push_back(key.holdName);

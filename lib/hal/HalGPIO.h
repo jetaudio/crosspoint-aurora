@@ -47,6 +47,15 @@ class HalGPIO {
   bool usbStateChanged = false;
   uint8_t previousCapacitivePageButtons = 0;
   bool capacitivePagePressed = false;
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  // Synthetic tap from the serial CMD:TAP hook: phase 1 = finger down, 2 = lifted.
+  float tapNx = 0.0f;
+  float tapNy = 0.0f;
+  uint8_t tapPhase = 0;
+  unsigned long tapDownMs = 0;
+  unsigned long tapHoldMs = 0;
+  bool tapPressEdge = false;
+#endif
 
   // Serial-injected button state (see injectButton)
   uint8_t pendingInjectButton = 0xFF;
@@ -131,7 +140,24 @@ class HalGPIO {
   // without going through the debounced state.
   // Cheap enough to call every few ms.
   bool rawInputActive();
-  bool hasTouch() const;
+  // True once since the last call if the touch controller signalled a report
+  // (GT911 INT edge). Lets an idle wait end on a touch as it does on a button.
+  bool consumeTouchEdge();
+  // True when the edge latch above owns the touch INT line. Light sleep can then
+  // use that line as a level wake only between the two calls below: a level wake
+  // replaces the pin's edge interrupt type, and the controller holds INT low until
+  // its report is read, so leaving it armed would refire the ISR without end.
+  bool touchEdgeLatched() const;
+  void armTouchSleepWake();
+  void disarmTouchSleepWake();
+  // Constant false without FREEINK_CAP_TOUCH, so the compiler drops callers' touch branches.
+  bool hasTouch() const {
+#if FREEINK_CAP_TOUCH
+    return inputMgr.hasTouch();
+#else
+    return false;
+#endif
+  }
   // Capacitive Home key reported by the touch controller (X4 Pro). The tap
   // event fires on release and excludes a long hold.
   bool hasHomeKey() const;
@@ -164,6 +190,20 @@ class HalGPIO {
   unsigned long lastTouchHeldMs() const;
   bool wasSwipe(float& nxStart, float& nyStart, float& nxEnd, float& nyEnd) const;
   bool wasTouchActivity() const;
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  // Serial test hook: touch down at normalized panel coordinates, held for
+  // holdMs (at least this loop pass), then lifted as a tap.
+  bool injectTap(float nx, float ny, unsigned long holdMs) {
+    if (tapPhase != 0) return false;
+    tapNx = nx;
+    tapNy = ny;
+    tapPhase = 1;
+    tapPressEdge = true;
+    tapDownMs = millis();
+    tapHoldMs = holdMs;
+    return true;
+  }
+#endif
   void setSharedConfirmPowerShortPressEmitsPower(bool enabled);
 
   // Debug: fake a button press from the serial console (CMD:KEY:...). The
@@ -182,10 +222,10 @@ class HalGPIO {
   void injectTouchLongPress(float nx, float ny);
   void injectSwipe(float nx1, float ny1, float nx2, float ny2);
 
-  // Verify that the physical power button remains held through input debounce.
+  // Verify that the physical power button remains held until minimumHoldMs after boot.
   // Returns true if verification succeeded, false if device should return to sleep.
   // Should only be called when wakeup reason is PowerButton.
-  bool verifyPowerButtonWakeup();
+  bool verifyPowerButtonWakeup(unsigned long minimumHoldMs);
 
   // Check if USB is connected
   bool isUsbConnected() const;

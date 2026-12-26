@@ -78,8 +78,7 @@ void relayout(PreviewLayout& layout, const GfxRenderer& renderer, int fontId, in
       cap.style = EpdFontFamily::REGULAR;
       cap.scale = static_cast<uint8_t>(scale);
       cap.lineSpan = lines;
-      cap.insetWidth =
-          static_cast<uint16_t>(gadv * scale + renderer.getSpaceWidth(fontId, EpdFontFamily::REGULAR));
+      cap.insetWidth = static_cast<uint16_t>(gadv * scale + renderer.getSpaceWidth(fontId, EpdFontFamily::REGULAR));
       capPtr = &cap;
     }
   }
@@ -159,6 +158,9 @@ void renderPreview(const GfxRenderer& renderer, PreviewLayout& layout, int previ
     for (const auto& line : layout.lines) {
       if (y + lineH > textBottomLimit) return;
       line->render(renderer, fontId, textLeft, y);
+      if (SETTINGS.readingGuidelinesEnabled) {
+        renderer.fillRect(textLeft, y + line->guidelineOffset(renderer, fontId), textWidth, 1);
+      }
       y += lineAdvance;
     }
     y += paragraphGap;

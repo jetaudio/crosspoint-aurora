@@ -1,6 +1,5 @@
 #include "SettingsCategoryActivity.h"
 
-#include <esp_ota_ops.h>
 #include <BlePageTurner.h>
 #include <BoardConfig.h>
 #include <GfxRenderer.h>
@@ -10,10 +9,13 @@
 #include <Logging.h>
 #include <Memory.h>
 #include <WiFi.h>
+#include <esp_ota_ops.h>
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <span>
+#include <utility>
 
 #include "AboutActivity.h"
 #include "BatteryMonitorActivity.h"
@@ -31,12 +33,12 @@
 #include "MappedInputManager.h"
 #include "OpdsServerListActivity.h"
 #include "OtaUpdateActivity.h"
-#include "ReaderTouchZonesActivity.h"
 #include "SdCardFontSystem.h"
 #include "SdFirmwareUpdateActivity.h"
 #include "SettingsList.h"
 #include "SilentRestart.h"
 #include "StatusBarSettingsActivity.h"
+#include "TapZonesSettingsActivity.h"
 #include "TextSettingsActivity.h"
 #include "activities/ActivityManager.h"
 #include "activities/network/WifiSelectionActivity.h"
@@ -44,6 +46,7 @@
 #include "activities/util/FrontlightPanelActivity.h"
 #include "activities/util/IntervalSelectionActivity.h"
 #include "components/UITheme.h"
+#include "util/HomeApps.h"
 #include "util/ScreenOrientation.h"
 
 namespace fui = freeink::ui;
@@ -60,10 +63,11 @@ struct Section {
   std::span<const StrId> rows;
 };
 
-constexpr StrId kDisplayLook[] = {StrId::STR_LIBRARY_STYLE, StrId::STR_SYSTEM_FONT, StrId::STR_NIGHT_MODE,
-                                  StrId::STR_ORIENTATION, StrId::STR_HIDE_BATTERY};
-constexpr StrId kDisplayPanel[] = {StrId::STR_REFRESH_FREQ, StrId::STR_SUNLIGHT_FADING_FIX, StrId::STR_FRONTLIGHT,
-                                   StrId::STR_RESTORE_LIGHT_ON_WAKE, StrId::STR_CUSTOMISE_CONTROL_CENTER};
+constexpr StrId kDisplayLook[] = {StrId::STR_LIBRARY_STYLE, StrId::STR_SYSTEM_FONT,  StrId::STR_NIGHT_MODE,
+                                  StrId::STR_ORIENTATION,   StrId::STR_HIDE_BATTERY, StrId::STR_HOME_LAUNCHER};
+constexpr StrId kDisplayPanel[] = {
+    StrId::STR_REFRESH_FREQ,          StrId::STR_SUNLIGHT_FADING_FIX,      StrId::STR_FRONTLIGHT,
+    StrId::STR_RESTORE_LIGHT_ON_WAKE, StrId::STR_CUSTOMISE_CONTROL_CENTER, StrId::STR_EEGO_A4_CALIBRATE_DISPLAY};
 constexpr StrId kDisplaySleep[] = {StrId::STR_SLEEP_SCREEN, StrId::STR_SLEEP_COVER_MODE, StrId::STR_SLEEP_COVER_FILTER,
                                    StrId::STR_QUICK_RESUME_TIMEOUT};
 constexpr Section kDisplaySections[] = {{StrId::STR_SEC_APPEARANCE, kDisplayLook},
@@ -77,23 +81,25 @@ constexpr Section kDisplaySections[] = {{StrId::STR_SEC_APPEARANCE, kDisplayLook
 constexpr StrId kReaderText[] = {StrId::STR_FONT, StrId::STR_TEXT_SETTINGS};
 constexpr StrId kReaderChapter[] = {StrId::STR_DROP_CAPS, StrId::STR_DROP_CAP_FONT, StrId::STR_DROP_CAP_SIZE,
                                     StrId::STR_DROP_CAP_FONT_SIZE, StrId::STR_SMALL_CAPS};
-constexpr StrId kReaderPage[] = {StrId::STR_ORIENTATION,        StrId::STR_EMBEDDED_STYLE,
-                                 StrId::STR_IMAGES,             StrId::STR_FOCUS_READING,
-                                 StrId::STR_CUSTOMISE_STATUS_BAR, StrId::STR_READER_MENU_STYLE};
+constexpr StrId kReaderPage[] = {
+    StrId::STR_ORIENTATION,      StrId::STR_EMBEDDED_STYLE,     StrId::STR_IMAGES,
+    StrId::STR_FOCUS_READING,    StrId::STR_READING_GUIDELINES, StrId::STR_CUSTOMISE_STATUS_BAR,
+    StrId::STR_READER_MENU_STYLE};
 constexpr StrId kReaderDictionary[] = {StrId::STR_DICTIONARY, StrId::STR_SAVE_VOCABULARY_LOOKUPS};
 constexpr Section kReaderSections[] = {{StrId::STR_SEC_TEXT, kReaderText},
                                        {StrId::STR_SEC_CHAPTER_OPENINGS, kReaderChapter},
                                        {StrId::STR_SEC_PAGE, kReaderPage},
                                        {StrId::STR_DICTIONARY, kReaderDictionary}};
 
-constexpr StrId kControlsTouch[] = {StrId::STR_TOUCH_ZONES,       StrId::STR_TOUCH_READER_CONTROLS,
-                                    StrId::STR_NEXT_PAGE_GESTURE, StrId::STR_PREV_PAGE_GESTURE,
-                                    StrId::STR_SHOW_READER_MENU,  StrId::STR_TILT_PAGE_TURN};
-constexpr StrId kControlsButtons[] = {
-    StrId::STR_REMAP_FRONT_BUTTONS,        StrId::STR_SIDE_BTN_LAYOUT,       StrId::STR_FRONT_BTN_FOLLOW_ORIENTATION,
-    StrId::STR_SHOW_BUTTON_HINTS,          StrId::STR_LONG_PRESS_BEHAVIOR,   StrId::STR_LONG_PRESS_MENU,
-    StrId::STR_BACK_SHORT_TO_FILE_BROWSER, StrId::STR_PWR_BTN_FOOTNOTE_BACK, StrId::STR_SLIDE_SWITCH,
-    StrId::STR_POWER_DOUBLE_CLICK,         StrId::STR_SEC_KEY_ACTIONS};
+constexpr StrId kControlsTouch[] = {
+    StrId::STR_TAP_ZONES,       StrId::STR_TOUCH_READER_CONTROLS, StrId::STR_SWIPE_NEXT_PAGE,
+    StrId::STR_SWIPE_PREV_PAGE, StrId::STR_SWIPE_UP_READER_MENU,  StrId::STR_EDGE_LIGHT_SWIPES,
+    StrId::STR_TILT_PAGE_TURN};
+constexpr StrId kControlsButtons[] = {StrId::STR_REMAP_FRONT_BUTTONS,          StrId::STR_SIDE_BTN_LAYOUT,
+                                      StrId::STR_FRONT_BTN_FOLLOW_ORIENTATION, StrId::STR_SHOW_BUTTON_HINTS,
+                                      StrId::STR_LONG_PRESS_BEHAVIOR,          StrId::STR_LONG_PRESS_MENU,
+                                      StrId::STR_BACK_SHORT_TO_FILE_BROWSER,   StrId::STR_SLIDE_SWITCH,
+                                      StrId::STR_POWER_DOUBLE_CLICK,           StrId::STR_SEC_KEY_ACTIONS};
 constexpr Section kControlsSections[] = {{StrId::STR_SEC_TOUCH, kControlsTouch},
                                          {StrId::STR_SEC_BUTTONS, kControlsButtons}};
 
@@ -179,20 +185,15 @@ std::vector<SettingInfo> collectSettings(const Category category) {
           const bool dropCapDetail = setting.nameId == StrId::STR_DROP_CAP_FONT ||
                                      setting.nameId == StrId::STR_DROP_CAP_SIZE ||
                                      setting.nameId == StrId::STR_DROP_CAP_FONT_SIZE;
-          const bool shown = setting.nameId == StrId::STR_DROP_CAPS || setting.nameId == StrId::STR_SMALL_CAPS ||
-                             setting.nameId == StrId::STR_EMBEDDED_STYLE ||
-                             setting.nameId == StrId::STR_FOCUS_READING ||
-                             (dropCapDetail && SETTINGS.dropCapsEnabled);
+          const bool shown =
+              setting.nameId == StrId::STR_DROP_CAPS || setting.nameId == StrId::STR_SMALL_CAPS ||
+              setting.nameId == StrId::STR_EMBEDDED_STYLE || setting.nameId == StrId::STR_FOCUS_READING ||
+              setting.nameId == StrId::STR_READING_GUIDELINES || (dropCapDetail && SETTINGS.dropCapsEnabled);
           if (!shown) continue;
         }
         break;
       case Category::Controls:
         if (BoardConfig::hasHomeKey() && setting.valuePtr == &CrossPointSettings::longPressMenuFunction) continue;
-        if (setting.valuePtr == &CrossPointSettings::pwrBtnFootnoteBack &&
-            SETTINGS.shortPwrBtn != CrossPointSettings::FOOTNOTES &&
-            !(CrossPointSettings::hasPowerDoubleClick() && SETTINGS.doublePwrBtn == CrossPointSettings::FOOTNOTES)) {
-          continue;
-        }
         // The per-key tap/hold pickers live on their own screen (one row below
         // opens it); they stay in the shared list for the web API.
         if (KeyActionsSettingsActivity::owns(setting.nameId)) continue;
@@ -211,6 +212,14 @@ std::vector<SettingInfo> collectSettings(const Category category) {
       // The control center is display chrome, reachable on every board (top-edge
       // swipe, status-bar tap, or a key bound to it), so the row is not touch-gated.
       out.push_back(SettingInfo::Action(StrId::STR_CUSTOMISE_CONTROL_CENTER, SettingAction::CustomiseControlCenter));
+#if CROSSPOINT_DESSEN_APPS
+      out.push_back(SettingInfo::Action(StrId::STR_HOME_LAUNCHER, SettingAction::HomeApp));
+#endif
+#if FREEINK_DEVICE_EEGO_A4
+      if (BoardConfig::isEegoA4()) {
+        out.push_back(SettingInfo::Action(StrId::STR_EEGO_A4_CALIBRATE_DISPLAY, SettingAction::CalibrateDisplay));
+      }
+#endif
       break;
     case Category::Reader:
       out.push_back(SettingInfo::Action(StrId::STR_FONT, SettingAction::ReaderFont));
@@ -221,9 +230,12 @@ std::vector<SettingInfo> collectSettings(const Category category) {
       if (!BoardConfig::hasTouch()) {
         out.push_back(SettingInfo::Action(StrId::STR_REMAP_FRONT_BUTTONS, SettingAction::RemapFrontButtons));
       }
-      if (BoardConfig::isPicco()) {
-        out.push_back(SettingInfo::Action(StrId::STR_TOUCH_ZONES, SettingAction::ReaderTouchZones));
-      } else {
+#if FREEINK_CAP_TOUCH
+      if (BoardConfig::hasTouch()) {
+        out.push_back(SettingInfo::Action(StrId::STR_TAP_ZONES, SettingAction::TapZones));
+      }
+#endif
+      if (!BoardConfig::isPicco()) {
         out.push_back(SettingInfo::Action(StrId::STR_SEC_KEY_ACTIONS, SettingAction::KeyActions));
       }
       break;
@@ -395,6 +407,11 @@ void SettingsCategoryActivity::buildScreen(UiScreen& screen) {
 }
 
 void SettingsCategoryActivity::render(RenderLock&& lock) {
+  if (std::exchange(redrawPopupBackground, false) && optionPopup.isActive()) {
+    renderer.clearScreen();
+    drawChrome();
+    renderUi();
+  }
   if (optionPopup.processRender(renderer, mappedInput)) return;
   UiListActivity::render(std::move(lock));
 }
@@ -519,9 +536,14 @@ void SettingsCategoryActivity::activateSetting(const SettingInfo& setting) {
     };
 
     switch (setting.action) {
-      case SettingAction::ReaderTouchZones:
-        openReaderTouchZones(renderer, mappedInput);
-        return;
+#if FREEINK_CAP_TOUCH
+      case SettingAction::TapZones:
+        if (auto activity = makeUniqueNoThrow<TapZonesSettingsActivity>(renderer, mappedInput)) {
+          startActivityForResult(std::move(activity), resultHandler);
+        } else {
+          LOG_ERR("SET", "OOM: TapZonesSettingsActivity");
+        }
+        break;
       case SettingAction::HomeButton:
         if (auto activity = makeUniqueNoThrow<HomeButtonSettingsActivity>(renderer, mappedInput)) {
           startActivityForResult(std::move(activity), resultHandler);
@@ -529,6 +551,17 @@ void SettingsCategoryActivity::activateSetting(const SettingInfo& setting) {
           LOG_ERR("SET", "OOM: Home button settings");
         }
         break;
+#endif
+#if CROSSPOINT_DESSEN_APPS
+      case SettingAction::HomeApp:
+        openHomeAppPicker();
+        break;
+#endif
+#if FREEINK_DEVICE_EEGO_A4
+      case SettingAction::CalibrateDisplay:
+        confirmDisplayCalibration();
+        break;
+#endif
       case SettingAction::RemapFrontButtons:
         startActivityForResult(std::make_unique<ButtonRemapActivity>(renderer, mappedInput), resultHandler);
         break;
@@ -628,7 +661,7 @@ void SettingsCategoryActivity::activateSetting(const SettingInfo& setting) {
           LOG_ERR("SET", "OOM: AboutActivity");
         }
         break;
-      case SettingAction::None:
+      default:  // actions only the sectioned settings page offers
         break;
     }
     return;  // the result handlers save
@@ -679,6 +712,51 @@ void SettingsCategoryActivity::syncQuickResumeTimeoutForSleepScreen(bool sleepSc
   }
 }
 
+#if CROSSPOINT_DESSEN_APPS
+void SettingsCategoryActivity::openHomeAppPicker() {
+  const std::vector<HomeApp> apps = scanHomeApps();
+  std::vector<std::string> options;
+  options.reserve(apps.size() + 1);
+  options.emplace_back(tr(STR_DEFAULT_VALUE));
+  int current = 0;
+  for (size_t i = 0; i < apps.size(); ++i) {
+    options.push_back(apps[i].title);
+    if (apps[i].appPath == SETTINGS.customHomeApp) current = static_cast<int>(i) + 1;
+  }
+  optionPopup.show(StrId::STR_HOME_LAUNCHER, options, current, [this, apps](const int idx) {
+    const char* path = idx > 0 && idx <= static_cast<int>(apps.size()) ? apps[idx - 1].appPath.c_str() : "";
+    snprintf(SETTINGS.customHomeApp, sizeof(SETTINGS.customHomeApp), "%s", path);
+    SETTINGS.saveToFile();
+    rebuildRows();
+  });
+}
+#endif
+
+#if FREEINK_DEVICE_EEGO_A4
+void SettingsCategoryActivity::confirmDisplayCalibration() {
+  const char* const options[] = {tr(STR_CANCEL), tr(STR_CONFIRM)};
+  optionPopup.showMessage(
+      tr(STR_EEGO_A4_CALIBRATE_DISPLAY), tr(STR_EEGO_A4_CALIBRATE_DISPLAY_PROMPT), options, 2, 0,
+      [this](int selection) {
+        if (selection != 1) return;
+        // Keep other renders off the panel until the measurement finishes.
+        RenderLock lock;
+        renderer.clearScreen();
+        GUI.drawPopup(renderer, tr(STR_EEGO_A4_CALIBRATING_DISPLAY));
+        const auto median = display.calibrateVcom();
+        if (median) {
+          LOG_INF("SET", "Display calibration saved: VCOM 0x%02X", static_cast<unsigned>(median));
+        } else {
+          LOG_ERR("SET", "Display calibration failed; previous setting kept. On early failure, check panel response.");
+        }
+        const char* const done[] = {tr(STR_OK_BUTTON)};
+        optionPopup.showMessage(tr(STR_EEGO_A4_CALIBRATE_DISPLAY),
+                                median ? tr(STR_DONE) : tr(STR_ERROR_GENERAL_FAILURE), done, 1, 0, nullptr);
+        redrawPopupBackground = true;
+      });
+}
+#endif
+
 void SettingsCategoryActivity::openSleepTimeoutPicker() {
   startActivityForResult(
       std::make_unique<IntervalSelectionActivity>(
@@ -695,14 +773,22 @@ void SettingsCategoryActivity::openSleepTimeoutPicker() {
 }
 
 std::string SettingsCategoryActivity::settingValueText(const SettingInfo& setting) {
-  if (setting.action == SettingAction::HomeButton) return tr(STR_CONFIGURE);
+#if CROSSPOINT_DESSEN_APPS
+  if (setting.action == SettingAction::HomeApp) {
+    // ".../<plugin folder>/app.bin": the folder names the app without a card scan.
+    const std::string path = SETTINGS.customHomeApp;
+    const size_t end = path.rfind('/');
+    if (end == std::string::npos || end == 0) return tr(STR_DEFAULT_VALUE);
+    const size_t start = path.rfind('/', end - 1);
+    return path.substr(start == std::string::npos ? 0 : start + 1, end - (start == std::string::npos ? 0 : start + 1));
+  }
+#endif
   if (setting.action == SettingAction::ReaderFont) {
     // What the row leads to, at a glance: the reading face and its size.
-    const char* family =
-        SETTINGS.sdFontFamilyName[0] != ' '
-            ? SETTINGS.sdFontFamilyName
-            : (CrossPointSettings::readerBuiltinFontCount() ? I18N.get(StrId::STR_NOTO_SANS) : "");
-    if (family[0] == ' ') return "";
+    const char* family = SETTINGS.sdFontFamilyName[0] != '\0'
+                             ? SETTINGS.sdFontFamilyName
+                             : (CrossPointSettings::readerBuiltinFontCount() ? I18N.get(StrId::STR_NOTO_SANS) : "");
+    if (family[0] == '\0') return "";
     char summary[64];
     snprintf(summary, sizeof(summary), "%s, %u pt", family, static_cast<unsigned>(SETTINGS.fontPointSize));
     return summary;

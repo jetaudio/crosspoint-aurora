@@ -38,8 +38,3 @@ inline void applyScreenOrientation(GfxRenderer& renderer, const uint8_t orientat
 // override wants. Persisted in settings.json, so it survives deep sleep, a
 // reset and a battery pull alike -- boot re-applies it before the first frame.
 inline void applyScreenOrientation(GfxRenderer& renderer) { applyScreenOrientation(renderer, SETTINGS.orientation); }
-
-// Display order, shared by every place that offers the choice: the settings
-// row, the control center tile and the reader menu. Index is the stored value.
-inline constexpr StrId SCREEN_ORIENTATION_NAMES[CrossPointSettings::ORIENTATION_COUNT] = {
-    StrId::STR_PORTRAIT, StrId::STR_LANDSCAPE_CW, StrId::STR_ORIENTATION_INVERTED, StrId::STR_LANDSCAPE_CCW};

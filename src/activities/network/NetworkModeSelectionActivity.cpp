@@ -116,11 +116,10 @@ void NetworkModeSelectionActivity::buildScreen(UiScreen& screen) {
 
   // rowItems_ was built once in the constructor and is reused here on every
   // repaint.
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.items = rowItems_;
   props.count = static_cast<uint16_t>(rowCount_);
   props.action = ACTION_ROW;
-  props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
   props.subtitleText = screen.theme().smallText;
   props.subtitleText.maxLines = 2;
   syncListViewport(screen, props);

@@ -462,7 +462,7 @@ TEST_F(VectorFontRegistryTest, FamilyFoundInOtherRootIsNotUnavailable) {
 TEST_F(VectorFontRegistryTest, AlternateCopyOutsideCapCanRecoverOnRetry) {
   for (int i = 0; i < SdCardFontRegistry::MAX_SD_FAMILIES; ++i) {
     const auto name = "Family" + std::to_string(i);
-    fake::add("/fonts/" + name + "/" + name + "_14.cpfont");
+    fake::add("/fonts/" + name + "/" + name + "-Regular.ttf", std::string("\x01\x90\0\0\0\0\0\0\0\0\0\0", 12));
   }
   const char bytes[12] = {'\x01', '\x90', '\0'};
   fake::add("/.fonts/ZUi.ttf", std::string(bytes, sizeof(bytes)));
@@ -502,13 +502,13 @@ TEST_F(VectorFontRegistryTest, EveryDiscoveryInvalidatesPreviousScanGeneration) 
 TEST_F(VectorFontRegistryTest, RetryScanKeepsReaderAndUiFamiliesAtTheLimit) {
   for (int i = 0; i < SdCardFontRegistry::MAX_SD_FAMILIES - 1; ++i) {
     const auto name = "Family" + std::to_string(i);
-    fake::add("/fonts/" + name + "/" + name + "_14.cpfont");
+    fake::add("/fonts/" + name + "/" + name + "-Regular.ttf", std::string("\x01\x90\0\0\0\0\0\0\0\0\0\0", 12));
   }
-  fake::add("/fonts/ZReader/ZReader_14.cpfont");
+  fake::add("/fonts/ZReader/ZReader-Regular.ttf", std::string("\x01\x90\0\0\0\0\0\0\0\0\0\0", 12));
   ASSERT_TRUE(registry.discover());
   ASSERT_NE(registry.findFamily("ZReader"), nullptr);
 
-  fake::add("/fonts/ARecovered/ARecovered_14.cpfont");
+  fake::add("/fonts/ARecovered/ARecovered-Regular.ttf", std::string("\x01\x90\0\0\0\0\0\0\0\0\0\0", 12));
   SdCardFontRegistry::SavedFamilies saved{"ZReader", "ARecovered", /*retain=*/true};
   ASSERT_TRUE(registry.discover(&saved));
   EXPECT_EQ(registry.getFamilyCount(), SdCardFontRegistry::MAX_SD_FAMILIES);
@@ -518,7 +518,7 @@ TEST_F(VectorFontRegistryTest, RetryScanKeepsReaderAndUiFamiliesAtTheLimit) {
   ASSERT_TRUE(registry.discover());
   EXPECT_EQ(registry.findFamily("ZReader"), nullptr);
 
-  fake::add("/fonts/ZUi/ZUi_14.cpfont");
+  fake::add("/fonts/ZUi/ZUi-Regular.ttf", std::string("\x01\x90\0\0\0\0\0\0\0\0\0\0", 12));
   saved.ui = "ZUi";
   ASSERT_TRUE(registry.discover(&saved));
   EXPECT_EQ(registry.getFamilyCount(), SdCardFontRegistry::MAX_SD_FAMILIES);

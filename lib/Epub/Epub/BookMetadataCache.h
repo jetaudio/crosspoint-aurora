@@ -2,6 +2,7 @@
 
 #include <BufferedFile.h>
 #include <HalStorage.h>
+#include <PathIndexEntry.h>
 
 #include <algorithm>
 #include <deque>
@@ -77,12 +78,7 @@ class BookMetadataCache {
 
   // Index for fast href→spineIndex lookup. Exists only during a large EPUB's
   // TOC pass; a bare deque member would hold its first node for every open book.
-  struct SpineHrefIndexEntry {
-    uint64_t hrefHash;  // FNV-1a 64-bit hash
-    uint16_t hrefLen;   // length for collision reduction
-    int16_t spineIndex;
-  };
-  std::unique_ptr<std::deque<SpineHrefIndexEntry>> spineHrefIndex;
+  std::unique_ptr<std::deque<PathIndexEntry>> spineHrefIndex;
 
   // Index for the filename-only fallback lookup, built on the first TOC href that no
   // spine href matches exactly (see findSpineIndexByFilename). Well-formed books never
@@ -96,16 +92,6 @@ class BookMetadataCache {
   bool spineFilenameIndexBuilt = false;
 
   static constexpr uint16_t LARGE_SPINE_THRESHOLD = 400;
-
-  // FNV-1a 64-bit hash function
-  static uint64_t fnvHash64(const std::string& s) {
-    uint64_t hash = 14695981039346656037ull;
-    for (char c : s) {
-      hash ^= static_cast<uint8_t>(c);
-      hash *= 1099511628211ull;
-    }
-    return hash;
-  }
 
   // Last path segment of an href ("text/ch1.xhtml" -> "ch1.xhtml").
   static std::string filenameOf(const std::string& path);
@@ -140,6 +126,10 @@ class BookMetadataCache {
 
   // Reading phase (read mode)
   bool load();
+  // Read only the spine sizes needed for saved progress; never open the source book.
+  // spineCount, when given, receives the book's spine count.
+  static bool readProgressSizes(const std::string& cachePath, uint16_t spine, uint32_t& before, uint32_t& through,
+                                uint32_t& total, uint32_t& first, uint16_t* spineCount = nullptr);
   SpineEntry getSpineEntry(int index);
   TocEntry getTocEntry(int index);
   // Cumulative byte size up to and including the given spine item (0 if out of range

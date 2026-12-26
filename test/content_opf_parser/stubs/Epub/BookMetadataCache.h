@@ -4,5 +4,5 @@
 
 class BookMetadataCache {
  public:
-  void createSpineEntry(const std::string&) {}
+  void createSpineEntry(const std::string&, bool = true) {}
 };

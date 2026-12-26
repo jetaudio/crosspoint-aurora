@@ -133,12 +133,6 @@ struct ThemeMetrics {
   int headerSidePadding;    // title text inset
   int headerUnderlineSize;  // bottom rule thickness (Lyra), 0 = none
   int headerTitleAlign;     // 0 = left, 1 = center, 2 = right (fui::TextAlign order)
-  int headerBatterySide;    // 0 = right edge, 1 = left edge
-  // Header status positioning is shared across built-in themes.
-  // These legacy metrics no longer determine clock visibility or placement.
-  bool headerShowsClock = true;
-  // Ignored: the clock stays in the top-left corner until a user setting exists.
-  bool headerClockCentered = false;
   int menuRowHeight;
   int menuSpacing;
 
@@ -181,7 +175,6 @@ struct ThemeMetrics {
   bool keyboardCenteredText;
   int keyboardVerticalOffset;
   int keyboardTextFieldWidthPercent;
-  int keyboardWidthPercent;
 
   float popupTopOffsetRatio;
   int popupMarginX;
@@ -261,9 +254,6 @@ constexpr ThemeMetrics values = {.batteryWidth = 15,
                                  .headerSidePadding = 18,
                                  .headerUnderlineSize = 0,
                                  .headerTitleAlign = 1,  // centered
-                                 .headerBatterySide = 0,
-                                 // Corner clock: a centered clock would collide with the centered title.
-                                 .headerClockCentered = false,
                                  .menuRowHeight = 45,
                                  .menuSpacing = 8,
                                  .tabSpacing = 10,
@@ -288,7 +278,6 @@ constexpr ThemeMetrics values = {.batteryWidth = 15,
                                  .keyboardCenteredText = false,
                                  .keyboardVerticalOffset = -13,
                                  .keyboardTextFieldWidthPercent = 85,
-                                 .keyboardWidthPercent = 94,
                                  .popupTopOffsetRatio = 0.075f,
                                  .popupMarginX = 15,
                                  .popupMarginY = 15,
@@ -325,6 +314,7 @@ class BaseTheme {
   // Draws a pre-dithered cover thumb 1:1, centered and clipped to fill the
   // slot. Rescaling a dithered bitmap aliases badly, so overflow is cropped.
   static bool drawCoverThumbFill(const GfxRenderer& renderer, const Bitmap& bitmap, Rect slot, int xOffset = 0);
+  static constexpr int PROGRESS_LABEL_GAP = 15;
   static void drawProgressBar(const GfxRenderer& renderer, Rect rect, size_t current, size_t total);
   void drawBatteryLeft(const GfxRenderer& renderer, Rect rect,
                        bool showPercentage = true) const;  // Left aligned (reader mode)
@@ -335,6 +325,12 @@ class BaseTheme {
   virtual void fillBatteryIcon(const GfxRenderer& renderer, Rect rect, uint16_t percentage) const;
   virtual void drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
                                const char* btn4) const;
+  // The hint row is a picture of four front buttons under the screen. Touch
+  // boards drive the UI by tapping, and boards with only a side rocker never had
+  // that row, so on both the labels name controls the user cannot see. Every
+  // theme's drawButtonHints() returns early on this, and UITheme::getMetrics()
+  // reclaims the reserved strip.
+  static bool buttonHintsHidden();
   // Shared by every theme's drawButtonHints(): centres a hint label in its box,
   // wrapping to two lines rather than overflowing when it's too wide to fit.
   static void drawHintLabel(const GfxRenderer& renderer, int fontId, const char* label, int x, int boxWidth, int boxTop,

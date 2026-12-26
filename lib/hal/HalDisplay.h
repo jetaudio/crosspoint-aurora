@@ -72,6 +72,7 @@ class HalDisplay {
   void setRefreshObserver(RefreshObserver observer) { refreshObserver = observer; }
 
   void displayBuffer(RefreshMode mode = RefreshMode::FAST_REFRESH, bool turnOffScreen = false);
+  void displayWindow(uint16_t x, uint16_t y, uint16_t w, uint16_t h, bool turnOffScreen);
   // Non-blocking refresh (shadow-free): starts the panel waveform and returns
   // while the panel refreshes on its own. The framebuffer must stay untouched
   // until waitRefreshComplete(), and the caller must rebuild the differential
@@ -91,6 +92,14 @@ class HalDisplay {
 
   // Power management
   void deepSleep();
+  // How light the panel's four image gray levels look (black, dark, light, white; 0-255).
+  void imageGrayLevels(uint8_t levels[4]) const { einkDisplay.imageGrayLevels(levels); }
+  // Measures and records VCOM_DC where the panel supports it (EEGO A4). Takes
+  // several seconds and disturbs the image on screen: redraw afterwards.
+  void refreshVcom() { einkDisplay.refreshVcom(); }
+#if FREEINK_DEVICE_EEGO_A4
+  uint8_t calibrateVcom() { return einkDisplay.calibrateVcom(); }
+#endif
   // Power the panel down between frames, keeping its image; the next paint wakes it.
   void controllerIdle();
 
@@ -127,6 +136,12 @@ class HalDisplay {
   // Single-push grayscale: framebuffer (B/W) + staged planes as one waveform.
   bool supportsGrayFrame() const;
   void displayGrayscaleFrame(RefreshMode mode, bool turnOffScreen = false);
+  // idleWork (not null) runs at most once while this call's waveform drives the panel: from
+  // the driver's idle hook, or after a driver that returns early. A refresh may
+  // skip it, and drivers that do neither never run it. It must not touch the
+  // display or write the frame buffer, and runs with the caller's locks held.
+  // A separate overload, so builds that never pass work do not link it.
+  void displayGrayBuffer(bool turnOffScreen, void (*idleWork)(void* ctx), void* ctx);
 
   // Tiled grayscale: stream one band of a plane (lsbPlane selects LSB/MSB RAM)
   // straight to the controller. Check grayscaleCapabilities(mode).stripUploads

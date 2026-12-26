@@ -24,6 +24,7 @@
 #include "activities/settings/SettingsActivity.h"
 #include "components/UITheme.h"
 #include "util/DictionaryRegistry.h"
+#include "util/ParagraphIndentMigration.h"
 #include "util/SlideSwitch.h"
 
 // Build the font family setting dynamically. When registry is non-null, SD card fonts
@@ -169,17 +170,6 @@ inline SettingInfo buildDictionarySetting(const std::vector<DictionaryEntry>& di
   };
 
   return s;
-}
-
-// Labels for CrossPointSettings::BUTTON_ACTION, in enum order. Every
-// configurable key (BOOT hold, the IO48 user button, the capacitive Home key)
-// picks from this one list, so a new action is added in exactly two places:
-// the enum and here.
-inline std::vector<StrId> buttonActionValues() {
-  return {StrId::STR_ACTION_NONE,     StrId::STR_PAGE_NEXT,   StrId::STR_PAGE_PREV,      StrId::STR_ACTION_BACK,
-          StrId::STR_ACTION_HOME,     StrId::STR_READER_MENU, StrId::STR_CONTROL_CENTER, StrId::STR_NIGHT_MODE,
-          StrId::STR_FORCE_REFRESH,   StrId::STR_FRONTLIGHT,  StrId::STR_TOUCH_TOGGLE,   StrId::STR_SLEEP,
-          StrId::STR_ACTION_POWER_OFF};
 }
 
 inline std::vector<StrId> buildLongPressMenuValues() {
@@ -378,12 +368,20 @@ inline bool isHiddenOnDevice(const SettingInfo& s) {
     // Frontlit and lightless variants of a board share one binary (EEGO A4);
     // presence is the I2C probe result from Frontlight.begin(). The slide
     // switch's position owns its bound function (the light at boot too).
-    case StrId::STR_FRONTLIGHT:
-      return s.valuePtr == &CrossPointSettings::frontlightOn && slideSwitchOwnsLight();
     case StrId::STR_RESTORE_LIGHT_ON_WAKE:
       return !Frontlight.present() || slideSwitchOwnsLight();
+    case StrId::STR_FRONTLIGHT:
+      return !Frontlight.present() || (s.valuePtr == &CrossPointSettings::frontlightOn && slideSwitchOwnsLight());
+    case StrId::STR_BRIGHTNESS:
+    case StrId::STR_EDGE_LIGHT_SWIPES:
+      return !Frontlight.present();
+    case StrId::STR_WARMTH:
+      return !Frontlight.present() || !Frontlight.hasColorTemperature();
     case StrId::STR_TOUCH_TOGGLE:
       return BoardConfig::isPicco();
+    // Persisted on every button board, but only the X3/X4 renderer uses it.
+    case StrId::STR_SUNLIGHT_FADING_FIX:
+      return !CrossPointSettings::fadingFixSupported();
     case StrId::STR_NIGHT_MODE:
       return slideSwitchOwns(CrossPointSettings::SLIDE_SWITCH_NIGHT_MODE);
     // Tilt page turn needs an IMU with a gyroscope. A failed probe on one boot
@@ -407,8 +405,30 @@ inline bool isHiddenOnDevice(const SettingInfo& s) {
   }
 }
 
-// Replaces the font family and size entries with options built from the fonts
-// present; other entries are left unchanged.
+// Replaces dynamic reader entries with options built on demand; other entries are left unchanged.
+inline std::vector<std::string> paragraphIndentOptionLabels() {
+  std::vector<std::string> options;
+  options.reserve(7);
+  options.push_back(I18N.get(StrId::STR_BOOK_S_STYLE));
+  for (uint8_t spaces = 0; spaces <= 5; ++spaces) {
+    options.push_back(std::to_string(spaces));
+  }
+  return options;
+}
+
+inline SettingInfo buildParagraphIndentSetting() {
+  SettingInfo s;
+  s.nameId = StrId::STR_PARAGRAPH_INDENTATION;
+  s.type = SettingType::ENUM;
+  s.enumStringValues = paragraphIndentOptionLabels();
+  s.key = "paragraphIndentSpaces";
+  s.category = StrId::STR_CAT_READER;
+  s.inTextSettings = true;
+  s.valueGetter = []() -> uint8_t { return paragraphIndentToMenuIndex(SETTINGS.paragraphIndentSpaces); };
+  s.valueSetter = [](uint8_t idx) { SETTINGS.paragraphIndentSpaces = paragraphIndentFromMenuIndex(idx); };
+  return s;
+}
+
 inline void buildFontOptions(SettingInfo& s, const SdCardFontRegistry* registry) {
   if (s.nameId == StrId::STR_FONT_FAMILY && (BoardConfig::isPicco() || (registry && registry->getFamilyCount() > 0))) {
     s = buildFontFamilySetting(registry);
@@ -416,6 +436,8 @@ inline void buildFontOptions(SettingInfo& s, const SdCardFontRegistry* registry)
     // Unconditional: even with no SD fonts installed the sizes come from the
     // built-in family rather than a fixed Small/Medium/Large/XL enum.
     s = buildFontSizeSetting(registry);
+  } else if (s.nameId == StrId::STR_PARAGRAPH_INDENTATION) {
+    s = buildParagraphIndentSetting();
   }
 }
 

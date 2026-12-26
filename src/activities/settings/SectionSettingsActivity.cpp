@@ -32,12 +32,12 @@
 #include "MappedInputManager.h"
 #include "OpdsServerListActivity.h"
 #include "OtaUpdateActivity.h"
-#include "ReaderTouchZonesActivity.h"
 #include "SdCardFontSystem.h"
 #include "SdFirmwareUpdateActivity.h"
 #include "SettingsList.h"
 #include "SilentRestart.h"
 #include "StatusBarSettingsActivity.h"
+#include "TapZonesSettingsActivity.h"
 #include "TextSettingsActivity.h"
 #include "activities/ActivityManager.h"
 #include "activities/network/WifiSelectionActivity.h"
@@ -62,11 +62,6 @@ bool showOnDevice(const SettingInfo& setting) {
   if (setting.valuePtr == &CrossPointSettings::fadingFix && !CrossPointSettings::fadingFixSupported()) return false;
   // Merged into the Text Settings screen.
   if (setting.category == StrId::STR_CAT_READER && setting.inTextSettings) return false;
-  if (setting.valuePtr == &CrossPointSettings::pwrBtnFootnoteBack &&
-      SETTINGS.shortPwrBtn != CrossPointSettings::SHORT_PWRBTN::FOOTNOTES &&
-      !(CrossPointSettings::hasPowerDoubleClick() && SETTINGS.doublePwrBtn == CrossPointSettings::FOOTNOTES)) {
-    return false;
-  }
   return true;
 }
 
@@ -96,8 +91,7 @@ bool belongsToControlsGroup(const SettingInfo& setting, ControlsGroup group) {
   const bool shared = field == &CrossPointSettings::longPressButtonBehavior;
   switch (group) {
     case ControlsGroup::Power:
-      return power || field == &CrossPointSettings::pwrBtnFootnoteBack ||
-             field == &CrossPointSettings::pwrBtnLongAction;
+      return power || field == &CrossPointSettings::pwrBtnLongAction;
     case ControlsGroup::Front:
       return shared || menu || field == &CrossPointSettings::frontButtonFollowOrientation ||
              field == &CrossPointSettings::backShortToFileBrowser;
@@ -105,8 +99,9 @@ bool belongsToControlsGroup(const SettingInfo& setting, ControlsGroup group) {
       return shared || field == &CrossPointSettings::sideButtonLayout ||
              field == &CrossPointSettings::sideButtonFollowOrientation;
     case ControlsGroup::Touch:
-      return field == &CrossPointSettings::touchReaderControls || field == &CrossPointSettings::pageTurnGesture ||
-             field == &CrossPointSettings::previousPageGesture || field == &CrossPointSettings::showReaderMenu;
+      return field == &CrossPointSettings::touchReaderControls || field == &CrossPointSettings::nextPageSwipe ||
+             field == &CrossPointSettings::prevPageSwipe || field == &CrossPointSettings::menuSwipeUp ||
+             field == &CrossPointSettings::edgeLightSwipes;
     case ControlsGroup::Root:
       return !belongsToControlsGroup(setting, ControlsGroup::Power) &&
              !belongsToControlsGroup(setting, ControlsGroup::Front) &&
@@ -166,10 +161,12 @@ void SectionSettingsActivity::rebuildSettings() {
   addAction(SettingsSection::Reader, StrId::STR_TEXT_SETTINGS, SettingAction::TextSettings);
   if (section == SettingsSection::Controls) {
     if (controlsGroup == ControlsGroup::Root) {
-      if (BoardConfig::isPicco()) addAction(section, StrId::STR_TOUCH_ZONES, SettingAction::ReaderTouchZones);
+#if FREEINK_CAP_TOUCH
+      if (BoardConfig::hasTouch()) addAction(section, StrId::STR_TAP_ZONES, SettingAction::TapZones);
       if (BoardConfig::hasHomeKey()) {
         addAction(section, StrId::STR_HOME_BUTTON, SettingAction::HomeButton);
       }
+#endif
       const auto addGroup = [&](ControlsGroup group, StrId title, SettingAction action) {
         if (std::any_of(all.begin(), all.end(),
                         [&](const SettingInfo& setting) {
@@ -325,10 +322,9 @@ void SectionSettingsActivity::toggleSelectedSetting() {
   }
 
   if (setting.nameId == StrId::STR_DROP_CAP_FONT) {
-    startActivityForResult(
-        std::make_unique<FontPickerActivity>(renderer, mappedInput, &sdFontSystem.dropCapRegistry(),
-                                             FontPickerActivity::Mode::DropCap),
-        [this](const ActivityResult&) { rebuildSettings(); });
+    startActivityForResult(std::make_unique<FontPickerActivity>(renderer, mappedInput, &sdFontSystem.dropCapRegistry(),
+                                                                FontPickerActivity::Mode::DropCap),
+                           [this](const ActivityResult&) { rebuildSettings(); });
     return;
   }
 
@@ -388,9 +384,15 @@ void SectionSettingsActivity::toggleSelectedSetting() {
     auto resultHandler = [this](const ActivityResult&) { SETTINGS.saveToFile(); };
 
     switch (setting.action) {
-      case SettingAction::ReaderTouchZones:
-        openReaderTouchZones(renderer, mappedInput);
+#if FREEINK_CAP_TOUCH
+      case SettingAction::TapZones:
+        if (auto activity = makeUniqueNoThrow<TapZonesSettingsActivity>(renderer, mappedInput)) {
+          startActivityForResult(std::move(activity), resultHandler);
+        } else {
+          LOG_ERR("SET", "OOM: TapZonesSettingsActivity");
+        }
         return;
+#endif
       case SettingAction::ControlsPower:
       case SettingAction::ControlsFront:
       case SettingAction::ControlsSide:
@@ -422,6 +424,7 @@ void SectionSettingsActivity::toggleSelectedSetting() {
         startActivityForResult(std::move(activity), [this](const ActivityResult&) { requestUpdate(); });
         return;
       }
+#if FREEINK_CAP_TOUCH
       case SettingAction::HomeButton: {
         // Activities must outlive this call and are owned by the activity stack.
         auto activity = makeUniqueNoThrow<HomeButtonSettingsActivity>(renderer, mappedInput);
@@ -432,6 +435,7 @@ void SectionSettingsActivity::toggleSelectedSetting() {
         startActivityForResult(std::move(activity), [this](const ActivityResult&) { requestUpdate(); });
         return;
       }
+#endif
       case SettingAction::RemapFrontButtons:
         startActivityForResult(std::make_unique<ButtonRemapActivity>(renderer, mappedInput), resultHandler);
         break;

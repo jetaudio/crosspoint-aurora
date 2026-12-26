@@ -13,6 +13,7 @@
 
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
+#include "SettingLabels.h"
 #include "components/UITheme.h"
 #include "components/UIThemeTokens.h"
 #include "components/icons/customListIcons.h"
@@ -196,7 +197,7 @@ void FrontlightPanelActivity::runTile(const int idx) {
       close();
       break;
     case 2:  // Screen orientation: ask, then turn once
-      orientationPopup.show(StrId::STR_ORIENTATION, SCREEN_ORIENTATION_NAMES,
+      orientationPopup.show(StrId::STR_ORIENTATION, ORIENTATION_IDS,
                             static_cast<int>(CrossPointSettings::ORIENTATION_COUNT),
                             SETTINGS.orientation % CrossPointSettings::ORIENTATION_COUNT, [this](const int idx) {
                               if (idx == SETTINGS.orientation) {
@@ -482,8 +483,7 @@ void FrontlightPanelActivity::buildPanelScreen(UiScreen& screen) {
   if (tileCount > 0) {
     // The orientation tile is labelled with just the current mode ("Portrait"):
     // the mode names say what the tile is about on their own.
-    const char* orientLabel =
-        I18N.get(SCREEN_ORIENTATION_NAMES[SETTINGS.orientation % CrossPointSettings::ORIENTATION_COUNT]);
+    const char* orientLabel = I18N.get(ORIENTATION_IDS[SETTINGS.orientation % CrossPointSettings::ORIENTATION_COUNT]);
     const bool touchOn = SETTINGS.touchReaderControls != CrossPointSettings::TOUCH_READER_OFF;
 
     const char* labels[kTileCount] = {tr(STR_NIGHT_MODE),    tr(STR_FORCE_REFRESH),     orientLabel,

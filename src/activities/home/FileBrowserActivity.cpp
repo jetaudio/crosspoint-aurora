@@ -1,5 +1,6 @@
 #include "FileBrowserActivity.h"
 
+#include <Epub.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
@@ -35,7 +36,7 @@ constexpr size_t NAME_BUFFER_SIZE = 500;
 std::string getBookCachePath(const std::string& path) {
   const char* prefix = nullptr;
   if (FsHelpers::hasReflowableBookExtension(path)) {
-    prefix = "epub_";
+    return Epub::findCachePath(path, "/.crosspoint");
   } else if (FsHelpers::hasXtcExtension(path)) {
     prefix = "xtc_";
   } else {
@@ -177,7 +178,8 @@ void FileBrowserActivity::provideRow(void* ctx, const uint16_t index, fui::ListI
     const uint32_t bytes = self->fileSizeFor(index);
     char size[16];
     if (bytes >= 1024u * 1024u) {
-      const uint32_t tenths = static_cast<uint32_t>((static_cast<uint64_t>(bytes) * 10 + 512u * 1024u) / (1024u * 1024u));
+      const uint32_t tenths =
+          static_cast<uint32_t>((static_cast<uint64_t>(bytes) * 10 + 512u * 1024u) / (1024u * 1024u));
       snprintf(size, sizeof(size), "%u.%u MB", static_cast<unsigned>(tenths / 10), static_cast<unsigned>(tenths % 10));
     } else {
       snprintf(size, sizeof(size), "%u KB", static_cast<unsigned>((bytes + 1023u) / 1024u));
@@ -574,7 +576,10 @@ void FileBrowserActivity::renameSelectedFile(const std::string& oldPath, const s
   }
 
   const std::string oldCachePath = getBookCachePath(oldPath);
-  const std::string newCachePath = getBookCachePath(newPath);
+  // Key only: an old path-only cache for newPath belongs to a different book.
+  const std::string newCachePath = FsHelpers::hasReflowableBookExtension(newPath)
+                                       ? Epub::makeCachePath(newPath, "/.crosspoint", oldPath)
+                                       : getBookCachePath(newPath);
   const bool hasBookmarks = FsHelpers::hasReflowableBookExtension(oldPath);
   const std::string oldBookmarkPath = hasBookmarks ? BookmarkUtil::getBookmarkPath(oldPath) : "";
   const std::string newBookmarkPath = hasBookmarks ? BookmarkUtil::getBookmarkPath(newPath) : "";
@@ -767,7 +772,7 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
     return;
   }
 
-  fui::ListProps props;
+  fui::ListProps props = makeListProps();
   props.rowProvider = &FileBrowserActivity::provideRow;
   props.rowProviderCtx = this;
   props.count = static_cast<uint16_t>(files.size());

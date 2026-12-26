@@ -15,6 +15,7 @@
 #include "Epub/css/CssParser.h"
 #include "Page.h"
 #include "hyphenation/Hyphenator.h"
+#include "parsers/AnchorTextOffset.h"
 #include "parsers/ChapterHtmlSlimParser.h"
 
 namespace {
@@ -97,7 +98,12 @@ namespace {
 // v82: Upstream: Indic text is measured as shaped glyphs (TextBlocks store each
 //      complex-script word's drawn form), and book-embedded @font-face fonts
 //      (publisherFonts joins the header).
-constexpr uint8_t SECTION_FILE_VERSION = 82;
+// v84: Upstream: text-transform changes the stored text; closing punctuation stays
+//      attached after explicit hyphens and em dashes; small caps measure with a
+//      smaller font size when one exists; final shaping of Arabic ae (U+06D5);
+//      lines store whether they are a heading and, in tables, their cell's right
+//      edge, for reading guidelines.
+constexpr uint8_t SECTION_FILE_VERSION = 84;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects
@@ -134,22 +140,16 @@ constexpr size_t BUILD_FONT_RELEASE_MIN_FREE = 96 * 1024;
 
 constexpr size_t BUILD_FONT_RELEASE_MIN_BLOCK = 48 * 1024;
 
-
-
 // Forwards to `out`, but asks `onChunk` before each write; a false answer fails the write,
 
 // which makes ZipFile::readFileToStream abort the inflate.
 
 class ChunkHookPrint final : public Print {
-
   Print& out;
 
   const std::function<bool()>& onChunk;
 
-
-
  public:
-
   bool aborted = false;
 
   ChunkHookPrint(Print& out, const std::function<bool()>& onChunk) : out(out), onChunk(onChunk) {}
@@ -157,22 +157,15 @@ class ChunkHookPrint final : public Print {
   size_t write(const uint8_t b) override { return write(&b, 1); }
 
   size_t write(const uint8_t* buf, const size_t len) override {
-
     if (aborted || !onChunk()) {
-
       aborted = true;
 
       return 0;
-
     }
 
     return out.write(buf, len);
-
   }
-
 };
-
-
 
 // Inflate one spine item from the zip into `path`, retrying SD timing hiccups. Leaves no file
 
@@ -181,35 +174,23 @@ class ChunkHookPrint final : public Print {
 bool inflateItemToFile(const Epub& epub, const std::string& href, const std::string& path,
 
                        const std::function<bool()>& onChunk) {
-
   for (int attempt = 0; attempt < 3; attempt++) {
-
     if (attempt > 0) {
-
       LOG_DBG("SCT", "Retrying stream (attempt %d)...", attempt + 1);
 
       delay(50);  // Brief delay before retry
-
     }
-
-
 
     // Remove any incomplete file from previous attempt before retrying
 
     if (Storage.exists(path.c_str())) {
-
       Storage.remove(path.c_str());
-
     }
-
-
 
     HalFile out;
 
     if (!Storage.openFileForWrite("SCT", path, out)) {
-
       continue;
-
     }
 
     // Larger chunks mean far fewer SD writes inflating the HTML; a 1KB chunk turned a 584KB
@@ -223,7 +204,6 @@ bool inflateItemToFile(const Epub& epub, const std::string& href, const std::str
     bool aborted = false;
 
     if (onChunk) {
-
       ChunkHookPrint hooked(out, onChunk);
 
       streamed = epub.readItemContentsToStream(href, hooked, 8192);
@@ -231,9 +211,7 @@ bool inflateItemToFile(const Epub& epub, const std::string& href, const std::str
       aborted = hooked.aborted;
 
     } else {
-
       streamed = epub.readItemContentsToStream(href, out, 8192);
-
     }
 
     const uint32_t fileSize = out.size();
@@ -242,40 +220,30 @@ bool inflateItemToFile(const Epub& epub, const std::string& href, const std::str
 
     out.close();
 
-
-
     if (streamed) {
-
       LOG_DBG("SCT", "Streamed HTML to %s (%u bytes)", path.c_str(), (unsigned)fileSize);
 
       return true;
-
     }
 
     // If streaming failed, remove the incomplete file immediately
 
     if (Storage.exists(path.c_str())) {
-
       Storage.remove(path.c_str());
-
     }
 
     if (aborted) {
-
       LOG_DBG("SCT", "Inflate of %s cancelled", path.c_str());
 
       return false;
-
     }
 
     LOG_DBG("SCT", "Removed incomplete temp file after failed attempt");
-
   }
 
   LOG_ERR("SCT", "Failed to stream item contents to temp file after retries");
 
   return false;
-
 }
 }  // namespace
 
@@ -342,8 +310,8 @@ void Section::writeSectionFileHeader(const ReaderRenderSpec& spec) {
                                    sizeof(spec.focusReadingEnabled) + sizeof(spec.dropCapCacheKey()) +
                                    sizeof(spec.smallCapsFirstLine) + sizeof(renderer.getDropCapFontId()) +
                                    sizeof(spec.characterSpacing) + sizeof(spec.wordSpacingPercent) +
-                                   sizeof(spec.publisherFonts) + sizeof(uint32_t) +
-                                   sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t),
+                                   sizeof(spec.publisherFonts) + sizeof(uint32_t) + sizeof(uint32_t) +
+                                   sizeof(uint32_t) + sizeof(uint32_t) + sizeof(uint32_t),
                 "Header size mismatch");
   // Written as the incomplete sentinel; finalizeBuild() patches it to
   // SECTION_FILE_VERSION as the last step, committing the file.
@@ -706,9 +674,15 @@ bool Section::buildSomeMore(const int maxPages, bool (*yieldNow)()) {
   }
 }
 
-bool Section::hasHtmlCache() const {
-  const std::string htmlPath = epub->getCachePath() + "/html/" + std::to_string(spineIndex) + ".html";
-  return Storage.exists(htmlPath.c_str());
+std::string Section::htmlCachePath() const {
+  return epub->getCachePath() + "/html/" + std::to_string(spineIndex) + ".html";
+}
+
+bool Section::hasHtmlCache() const { return Storage.exists(htmlCachePath().c_str()); }
+
+std::optional<uint16_t> Section::findUnindexedAnchor(const std::string& anchor) const {
+  const auto offset = findAnchorTextOffset(htmlCachePath(), anchor);
+  return offset ? getPageForVisibleTextOffset(*offset) : std::nullopt;
 }
 
 std::optional<uint16_t> Section::findAnchorDuringBuild(const std::string& anchor) const {

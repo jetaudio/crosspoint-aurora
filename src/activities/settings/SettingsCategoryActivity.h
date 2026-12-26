@@ -39,6 +39,8 @@ class SettingsCategoryActivity final : public UiListActivity {
   OptionPopup optionPopup;
   bool preserveQuickResumeTimeoutOn = false;
   bool quickResumeTimeoutAutoEnabled = false;
+  // A popup shown over another popup is smaller than it; repaint the page first.
+  bool redrawPopupBackground = false;
 
   // Collect this category's settings, order them into sections, and rebuild
   // the row structure. Call when the list itself may have changed (fonts
@@ -46,6 +48,12 @@ class SettingsCategoryActivity final : public UiListActivity {
   void rebuildRows();
   void activateSetting(const SettingInfo& setting);
   void openSleepTimeoutPicker();
+#if CROSSPOINT_DESSEN_APPS
+  void openHomeAppPicker();
+#endif
+#if FREEINK_DEVICE_EEGO_A4
+  void confirmDisplayCalibration();
+#endif
   void syncQuickResumeTimeoutForSleepScreen(bool sleepScreenChanged, bool quickResumeTimeoutChanged);
   void applyUiSettingChange(uint8_t CrossPointSettings::* valuePtr);
   static std::string settingValueText(const SettingInfo& setting);

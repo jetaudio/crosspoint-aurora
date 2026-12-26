@@ -26,6 +26,10 @@
 #include <M5Pm1.h>
 #endif
 
+#if FREEINK_DEVICE_PAPERS3
+#include <BoardPaperS3.h>
+#endif
+
 HalPowerManager powerManager;  // Singleton instance
 
 static HalPowerManager::SleepStepHook sleepStepHook = nullptr;
@@ -282,6 +286,13 @@ void HalPowerManager::startDeepSleep(HalGPIO& gpio, const bool powerOff, const b
     delay(1000);  // allow the PMIC firmware time to drop power
   }
 #endif
+#if FREEINK_DEVICE_PAPERS3
+  // Its only button feeds the PMS150G power latch rather than an ESP GPIO, so
+  // deep sleep would have no wake source. Release the latch; a button click
+  // then cold-boots it. On USB power the rail may stay up, so fall through.
+  BoardPaperS3::powerOff();
+  delay(1000);  // allow the latch time to drop power
+#endif
 #if FREEINK_DEVICE_METALIO_EINK4
   // Deep sleep leaves the board, 4G modem and audio module powered, so cut
   // power instead; the button cold-boots it. Returns only on USB power.
@@ -426,11 +437,29 @@ uint16_t HalPowerManager::getBatteryPercentage() const {
     return _batteryCachedPercent;
   }
 
+  // Charge current lifts the terminal voltage, so readings taken while
+  // charging and on battery must not be averaged together.
+  const bool charging = battery.isCharging();
+  if (charging != _batteryWasCharging) {
+    _batteryWasCharging = charging;
+    _batteryCachedPercent = 0;
+  }
+
+#if FREEINK_DEVICE_PAPERS3
+  // Bench readings while charging sat 110 to 200 mV above the rest voltage.
+  constexpr uint16_t CHARGE_LIFT_MV = 120;
+  const uint16_t millivolts = battery.readMillivolts();
+  const uint16_t sample = BatteryMonitor::percentageFromMillivolts(
+      charging && millivolts > CHARGE_LIFT_MV ? millivolts - CHARGE_LIFT_MV : millivolts);
+#else
+  const uint16_t sample = battery.readPercentage();
+#endif
+
   // smooth the battery %.
   if (_batteryCachedPercent == 0) {
-    _batteryCachedPercent = 10 * battery.readPercentage();
+    _batteryCachedPercent = 10 * sample;
   } else {
-    _batteryCachedPercent = (_batteryCachedPercent * 9 + battery.readPercentage() * 10) / 10;
+    _batteryCachedPercent = (_batteryCachedPercent * 9 + sample * 10) / 10;
   }
   return _batteryCachedPercent / 10;
 #endif

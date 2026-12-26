@@ -86,37 +86,37 @@ namespace {
 
 #if HYPHENATION_LANG_EN
 // English hyphenation patterns (3/3 minimum prefix/suffix length)
-LanguageHyphenator englishHyphenator(en_patterns, isLatinLetter, toLowerLatin, 3, 3);
+LanguageHyphenator englishHyphenator(en_patterns, isLatinLetter, 3, 3);
 #endif
 #if HYPHENATION_LANG_FR
-LanguageHyphenator frenchHyphenator(fr_patterns, isLatinLetter, toLowerLatin);
+LanguageHyphenator frenchHyphenator(fr_patterns, isLatinLetter);
 #endif
 #if HYPHENATION_LANG_DE
-LanguageHyphenator germanHyphenator(de_patterns, isLatinLetter, toLowerLatin);
+LanguageHyphenator germanHyphenator(de_patterns, isLatinLetter);
 #endif
 #if HYPHENATION_LANG_RU
-LanguageHyphenator russianHyphenator(ru_patterns, isCyrillicLetter, toLowerCyrillic);
+LanguageHyphenator russianHyphenator(ru_patterns, isCyrillicLetter);
 #endif
 #if HYPHENATION_LANG_ES
-LanguageHyphenator spanishHyphenator(es_patterns, isLatinLetter, toLowerLatin);
+LanguageHyphenator spanishHyphenator(es_patterns, isLatinLetter);
 #endif
 #if HYPHENATION_LANG_IT
-LanguageHyphenator italianHyphenator(it_patterns, isLatinLetter, toLowerLatin);
+LanguageHyphenator italianHyphenator(it_patterns, isLatinLetter);
 #endif
 #if HYPHENATION_LANG_FI
-LanguageHyphenator finnishHyphenator(fi_patterns, isLatinLetter, toLowerLatin);
+LanguageHyphenator finnishHyphenator(fi_patterns, isLatinLetter);
 #endif
 #if HYPHENATION_LANG_SV
-LanguageHyphenator swedishHyphenator(sv_patterns, isLatinLetter, toLowerLatin);
+LanguageHyphenator swedishHyphenator(sv_patterns, isLatinLetter);
 #endif
 #if HYPHENATION_LANG_UK
-LanguageHyphenator ukrainianHyphenator(uk_patterns, isCyrillicLetter, toLowerCyrillic);
+LanguageHyphenator ukrainianHyphenator(uk_patterns, isCyrillicLetter);
 #endif
 #if HYPHENATION_LANG_PL
-LanguageHyphenator polishHyphenator(pl_patterns, isLatinLetter, toLowerLatin);
+LanguageHyphenator polishHyphenator(pl_patterns, isLatinLetter);
 #endif
 #if HYPHENATION_LANG_PT
-LanguageHyphenator portugueseHyphenator(pt_patterns, isLatinLetter, toLowerLatin);
+LanguageHyphenator portugueseHyphenator(pt_patterns, isLatinLetter);
 #endif
 
 constexpr size_t kLanguageCount = HYPHENATION_LANG_EN + HYPHENATION_LANG_FR + HYPHENATION_LANG_DE +

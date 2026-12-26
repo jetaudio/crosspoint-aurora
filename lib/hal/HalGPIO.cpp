@@ -6,11 +6,13 @@
 #include <SPI.h>
 #include <Wire.h>
 #include <XteinkDetect.h>
+#include <driver/gpio.h>
 #include <esp_sleep.h>
 
 #if FREEINK_DEVICE_PICCO
 #include "HalPowerManager.h"
 #endif
+#include <atomic>
 
 #if FREEINK_DEVICE_LILYGO
 #include <BoardT5S3.h>
@@ -90,6 +92,51 @@ HalGPIO::DeviceType detectDeviceTypeWithFingerprint() {
 
 }  // namespace
 
+// Touch controllers whose INT pulses while a report is pending: GT911 (unless the
+// INT-wake build owns the pin as a level wake source) and the Picco TMA525C.
+#define CROSSPOINT_TOUCH_EDGE_LATCH ((FREEINK_TOUCH_GT911 && !FREEINK_GT911_INT_WAKE) || FREEINK_TOUCH_TMA525C)
+
+#if CROSSPOINT_TOUCH_EDGE_LATCH
+namespace {
+// Set by the ISR, cleared by consumeTouchEdge() in one atomic exchange so an
+// edge arriving between the read and the clear is never lost.
+std::atomic<bool> s_touchEdge{false};
+bool s_touchEdgeAttached = false;
+void IRAM_ATTR onTouchEdge() { s_touchEdge.store(true, std::memory_order_relaxed); }
+}  // namespace
+#endif
+
+bool HalGPIO::consumeTouchEdge() {
+#if CROSSPOINT_TOUCH_EDGE_LATCH
+  return s_touchEdge.exchange(false, std::memory_order_relaxed);
+#else
+  return false;
+#endif
+}
+
+bool HalGPIO::touchEdgeLatched() const {
+#if CROSSPOINT_TOUCH_EDGE_LATCH
+  return s_touchEdgeAttached;
+#else
+  return false;
+#endif
+}
+
+void HalGPIO::armTouchSleepWake() {
+  if (!touchEdgeLatched()) return;
+  const auto pin = static_cast<gpio_num_t>(BoardConfig::ACTIVE.touch.irq);
+  gpio_intr_disable(pin);
+  gpio_wakeup_enable(pin, GPIO_INTR_LOW_LEVEL);
+}
+
+void HalGPIO::disarmTouchSleepWake() {
+  if (!touchEdgeLatched()) return;
+  const auto pin = static_cast<gpio_num_t>(BoardConfig::ACTIVE.touch.irq);
+  gpio_wakeup_disable(pin);
+  gpio_set_intr_type(pin, GPIO_INTR_ANYEDGE);
+  gpio_intr_enable(pin);
+}
+
 void HalGPIO::begin() {
 #if FREEINK_MCU_C3
   _deviceType = detectDeviceTypeWithFingerprint();
@@ -117,6 +164,24 @@ void HalGPIO::begin() {
     pinMode(BoardConfig::ACTIVE.usbDetect, INPUT_PULLUP);
   }
   inputMgr.begin();
+#if CROSSPOINT_TOUCH_EDGE_LATCH
+  // Latch the touch INT edge so the idle loop can end its sleep slice on a
+  // touch (consumeTouchEdge), as it does on a button.
+  {
+    const auto controller = BoardConfig::ACTIVE.touch.controller;
+    bool latch = false;
+#if FREEINK_TOUCH_GT911 && !FREEINK_GT911_INT_WAKE
+    latch |= controller == BoardConfig::TouchController::Gt911;
+#endif
+#if FREEINK_TOUCH_TMA525C
+    latch |= controller == BoardConfig::TouchController::Tma525c;
+#endif
+    if (latch && inputMgr.hasTouch() && BoardConfig::ACTIVE.touch.irq >= 0) {
+      attachInterrupt(digitalPinToInterrupt(BoardConfig::ACTIVE.touch.irq), onTouchEdge, CHANGE);
+      s_touchEdgeAttached = true;
+    }
+  }
+#endif
 #if FREEINK_DEVICE_LILYGO
   // T5S3 IO48 key sits behind the PCA9535 expander. Mirrors BoardT5S3::begin(), which also
   // re-inits I2C/SPI and is unsafe to call here. inputMgr.begin() has started Wire.
@@ -130,6 +195,14 @@ void HalGPIO::begin() {
 
 void HalGPIO::update() {
   inputMgr.update();
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  tapPressEdge = false;
+  if (tapPhase == 2) {
+    tapPhase = 0;
+  } else if (tapPhase == 1 && millis() - tapDownMs >= tapHoldMs) {
+    tapPhase = 2;
+  }
+#endif
 
   // Serial-injected buttons: edges live for exactly one update() frame, and a
   // press never starts in the frame its predecessor releases in, so activities
@@ -259,8 +332,6 @@ bool HalGPIO::rawInputActive() {
 
 unsigned long HalGPIO::getPowerButtonHeldTime() const { return inputMgr.getPowerButtonHeldTime(); }
 
-bool HalGPIO::hasTouch() const { return inputMgr.hasTouch(); }
-
 bool HalGPIO::hasHomeKey() const { return BoardConfig::hasHomeKey(); }
 
 bool HalGPIO::wasHomeKeyPressed() const { return inputMgr.wasHomeKeyPressed(); }
@@ -274,6 +345,13 @@ bool HalGPIO::isToggleSwitchOn() const { return inputMgr.isToggleSwitchOn(); }
 bool HalGPIO::wasHomeKeyLongPressed() const { return inputMgr.wasHomeKeyLongPressed(); }
 
 bool HalGPIO::wasTouchTap(float& nx, float& ny) const {
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  if (tapPhase == 2) {
+    nx = tapNx;
+    ny = tapNy;
+    return true;
+  }
+#endif
   if (activeTouch == InjectTouch::Tap) {
     nx = injTouchX1;
     ny = injTouchY1;
@@ -282,18 +360,47 @@ bool HalGPIO::wasTouchTap(float& nx, float& ny) const {
   return inputMgr.wasTouchTap(nx, ny);
 }
 
-bool HalGPIO::wasTouchDown(float& nx, float& ny) const { return inputMgr.wasTouchPressedAt(nx, ny); }
+bool HalGPIO::wasTouchDown(float& nx, float& ny) const {
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  if (tapPressEdge) {
+    nx = tapNx;
+    ny = tapNy;
+    return true;
+  }
+#endif
+  return inputMgr.wasTouchPressedAt(nx, ny);
+}
 
 bool HalGPIO::wasTouchReleased() const {
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  if (tapPhase != 0) return tapPhase == 2;
+#endif
   // An injected tap is a full contact: report its release edge too.
   return (inputMgr.wasTouchReleased()) || activeTouch == InjectTouch::Tap;
 }
 
 bool HalGPIO::isTouchTapCandidate(float& nx, float& ny, unsigned long& heldMs) const {
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  if (tapPhase == 1) {
+    nx = tapNx;
+    ny = tapNy;
+    heldMs = millis() - tapDownMs;
+    return true;
+  }
+#endif
   return inputMgr.isTouchTapCandidate(nx, ny, heldMs);
 }
 
-bool HalGPIO::isTouchHeldAt(float& nx, float& ny) const { return inputMgr.isTouchHeldAt(nx, ny); }
+bool HalGPIO::isTouchHeldAt(float& nx, float& ny) const {
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  if (tapPhase == 1) {
+    nx = tapNx;
+    ny = tapNy;
+    return true;
+  }
+#endif
+  return inputMgr.isTouchHeldAt(nx, ny);
+}
 
 bool HalGPIO::wasTouchLongPress(float& nx, float& ny) const {
   if (activeTouch == InjectTouch::LongPress) {
@@ -309,7 +416,12 @@ void HalGPIO::suppressTouchContact() {
   activeTouch = InjectTouch::None;  // an injected gesture is consumed the same way
 }
 
-unsigned long HalGPIO::lastTouchHeldMs() const { return inputMgr.lastTouchHeldMs(); }
+unsigned long HalGPIO::lastTouchHeldMs() const {
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  if (tapPhase == 2) return tapHoldMs;
+#endif
+  return inputMgr.lastTouchHeldMs();
+}
 
 bool HalGPIO::wasSwipe(float& nxStart, float& nyStart, float& nxEnd, float& nyEnd) const {
   if (activeTouch == InjectTouch::Swipe) {
@@ -322,9 +434,13 @@ bool HalGPIO::wasSwipe(float& nxStart, float& nyStart, float& nxEnd, float& nyEn
   return inputMgr.wasSwipe(nxStart, nyStart, nxEnd, nyEnd);
 }
 
-// Injected touch counts as activity too: it comes from the serial debug
-// channel, not from the glass, but it is still someone driving the device.
-bool HalGPIO::wasTouchActivity() const { return activeTouch != InjectTouch::None || (inputMgr.wasTouchActivity()); }
+bool HalGPIO::wasTouchActivity() const {
+#ifdef CROSSPOINT_SERIAL_TEST_HOOKS
+  if (tapPhase != 0) return true;
+#endif
+  // Touch injected over the serial debug channel is still someone driving the device.
+  return activeTouch != InjectTouch::None || inputMgr.wasTouchActivity();
+}
 
 void HalGPIO::setSharedConfirmPowerShortPressEmitsPower(const bool enabled) {
   InputManager::setSharedConfirmPowerShortPressEmitsPower(enabled);
@@ -343,12 +459,13 @@ bool HalGPIO::isXteinkDevice() const {
          BoardConfig::ACTIVE.board == BoardConfig::Board::XteinkX4;
 }
 
-bool HalGPIO::verifyPowerButtonWakeup() {
+bool HalGPIO::verifyPowerButtonWakeup(const unsigned long minimumHoldMs) {
   // M5Paper v1.1: the classic ESP32's reset-to-setup() latency exceeds a normal
   // wheel click, so a click wake is always released before this samples and
   // verification would re-sleep on every wake. Its wheel has hard external
   // pull-ups, so the ghost-wake debounce this implements is not needed.
-  if (BoardConfig::isPaperMono() || BoardConfig::isM5PaperV11() || BoardConfig::ACTIVE.input.power < 0) {
+  if (BoardConfig::isPaperMono() || BoardConfig::isM5PaperV11() || BoardConfig::isMetalioEInk4() ||
+      BoardConfig::ACTIVE.input.power < 0) {
     return true;
   }
 
@@ -360,7 +477,10 @@ bool HalGPIO::verifyPowerButtonWakeup() {
     delay(1);
     inputMgr.update();
   }
-  return heldAtFirstSample && inputMgr.isPowerButtonPhysicallyPressed();
+  if (!heldAtFirstSample || !inputMgr.isPowerButtonPhysicallyPressed()) return false;
+
+  while (millis() < minimumHoldMs && inputMgr.isPowerButtonPhysicallyPressed()) delay(5);
+  return inputMgr.isPowerButtonPhysicallyPressed();
 }
 
 namespace {

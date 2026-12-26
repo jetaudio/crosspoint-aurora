@@ -2,3 +2,6 @@
 	path = freeink-sdk
 	url = https://github.com/jetaudio/freeink-sdk.git
 	branch = aurora
+[submodule "dessen"]
+	path = dessen
+	url = https://github.com/Free-Ink/dessen.git

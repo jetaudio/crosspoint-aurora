@@ -21,6 +21,7 @@ class HalPowerManager {
   mutable unsigned long _batteryLastPollMs = 0;     // Timestamp of last battery read in milliseconds
   mutable uint16_t _batteryCachedMillivolts = 0;    // Last read pack voltage, 0 = never read
   mutable unsigned long _millivoltsLastPollMs = 0;  // Its own timestamp: the two reads are independent
+  mutable bool _batteryWasCharging = false;         // Charge state the smoothed ADC percentage was built under
 
 #if FREEINK_DEVICE_PICCO
   mutable BatteryMonitor::Status piccoBatteryStatus_;

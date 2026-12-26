@@ -8,7 +8,14 @@ options depend on the device.
 - **Front buttons** contains remapping, orientation, Back behavior, and the two
   long-press settings at the bottom.
 - **Side buttons** contains the reader layout, orientation, and page-turn long press.
-- **Taps and gestures** contains **Touch controls while reading** and the page/menu gestures.
+- **Taps and gestures** contains **Touch controls while reading** and the swipe options. **Tap Zones** is a separate row in Controls.
+
+On touch devices with a frontlight, **Edge Swipes for Light** in **Taps and
+gestures** lets a vertical slide along the left screen edge set the brightness
+and, where the light has a warmth control, along the right edge set the warmth.
+Start the slide away from the top and bottom of the screen. The slide works only
+while reading and while the light is on, and it never turns the light on or off.
+The setting is off by default.
 
 On OnePage, the front buttons are Back, Left, Right, and Confirm from left to
 right. The remapping preview follows this order.
@@ -44,13 +51,14 @@ its Control Center tile is hidden.
 voltage and the current power source. Picco estimates charge from battery voltage
 with separate charging and discharging curves.
 
-Open **Settings → Controls → Touch Zones** to assign actions to the nine cells
+Open **Settings → Controls → Tap Zones** to assign actions to the nine cells
 of a 3 × 3 grid. By default the top row goes to the previous page, the middle row
 opens the reader menu, and the bottom row goes to the next page. The grid follows
-the screen orientation. Each cell can go to the previous or next page, open
-the reader menu or Control Center, go Home, refresh the screen, or do nothing.
-Keep at least one **Reader Menu** cell. **Restore Default Zones** restores the
-three default rows. Hyperlinks and footnotes handle their own taps before the grid.
+the screen orientation. Tap a cell and choose None, Previous Page, Next Page,
+Reader Menu, Text Settings, Toggle Bookmark, Bookmarks, Refresh Screen, Back,
+Home, or Control Center. At least one cell must open the reader menu. The reset
+icon in the header restores the default rows. Hyperlinks and footnotes handle
+their own taps before the grid.
 
 Tap the arrow at the top left of a Settings submenu to go back. In an option
 picker, tap **Cancel** to close it without changing the setting. Tap the status

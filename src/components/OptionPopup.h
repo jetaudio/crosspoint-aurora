@@ -57,11 +57,12 @@ class OptionPopup {
     headline = headlineStr ? headlineStr : "";
   }
 
-  // Message dialog: a wrapped body under the (optional) title, like the
-  // Wi-Fi forget-network prompt. Pass an empty title for a message-only look.
+  // Message dialog: a wrapped body under the (optional) title and subject line,
+  // like the Wi-Fi forget-network prompt. Pass an empty title for a
+  // message-only look.
   void showMessage(const char* titleStr, const char* messageStr, const char* const* options, int optionCount,
-                   int currentIndex, std::function<void(int)> onSelect) {
-    show(titleStr, options, optionCount, currentIndex, std::move(onSelect));
+                   int currentIndex, std::function<void(int)> onSelect, const char* headlineStr = nullptr) {
+    show(titleStr, headlineStr, options, optionCount, currentIndex, std::move(onSelect));
     message = messageStr ? messageStr : "";
   }
 
@@ -85,8 +86,7 @@ class OptionPopup {
         if (event && event.action == ACTION_OPTION) {
           // Tap released on an option: select it, fire, dismiss.
           selectedIndex = event.value;
-          active = false;
-          if (onSelectCallback) onSelectCallback(selectedIndex.load());
+          confirmSelection();
           haptic_feedback::touchAction();
           requestUpdate();
           return true;
@@ -162,8 +162,7 @@ class OptionPopup {
       requestUpdate();
       return true;
     } else if (confirm) {
-      active = false;
-      if (onSelectCallback) onSelectCallback(selectedIndex.load());
+      confirmSelection();
       requestUpdate();
       return true;
     } else if (back) {
@@ -287,8 +286,8 @@ class OptionPopup {
       props.buttonStyles = buttons;
     }
 
-    // Fixed fraction of the screen, clamped by the theme's side margins; the
-    // old max-text-width sizing is gone, long labels wrap inside the buttons.
+    // Fixed fraction of the screen, clamped by the theme's side margins. A
+    // button label has one line and is cut off when it is too wide.
     const auto safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
     const fui::Rect screen{fui::clampI16(safe.x), fui::clampI16(safe.y), fui::clampI16(safe.width),
                            fui::clampI16(safe.height)};
@@ -320,6 +319,19 @@ class OptionPopup {
     props.visibleOptions = static_cast<uint8_t>(visibleCount);
     // Extend the panel and reserve its bottom for the pager and Cancel.
     props.padding.bottom += footerHeight;
+    if (!message.empty()) {
+      // A prompt's answers must stay readable: use the small font when a
+      // translation is too wide for the button.
+      const fui::Insets buttonPadding = fui::ButtonProps{}.padding;
+      const int labelWidth = width - innerPadding * 2 - buttonPadding.left - buttonPadding.right;
+      for (int row = 0; row < count; ++row) {
+        if (target.measureText(fui::GfxRendererTarget::FONT_BODY, options[row].label, props.buttonText).width >
+            labelWidth) {
+          props.buttonText.font = fui::GfxRendererTarget::FONT_SMALL;
+          break;
+        }
+      }
+    }
     const int16_t height = fui::optionDialogHeight(target, props, width);
     const auto dialogRect = fui::centeredRect(screen, fui::Size{width, height});
     const auto inner = dialogRect.inset(fui::Insets{innerPadding, innerPadding, innerPadding, innerPadding});
@@ -363,6 +375,13 @@ class OptionPopup {
   static constexpr freeink::ui::ActionId ACTION_OPTION = 1;
   static constexpr freeink::ui::ActionId ACTION_CHROME = 2;
   static constexpr freeink::ui::ActionId ACTION_CANCEL = 3;
+
+  void confirmSelection() {
+    active = false;
+    // A selection can open another popup, for example to display an error.
+    auto callback = std::move(onSelectCallback);
+    if (callback) callback(selectedIndex.load());
+  }
 
   void activate(int currentIndex, std::function<void(int)> onSelect) {
     const int count = std::min<int>(ownedStrings.size(), MAX_OPTIONS);

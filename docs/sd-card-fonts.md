@@ -57,6 +57,8 @@ enough; the reader derives missing styles.
 Both roots are scanned at boot and the results are merged. If both contain the
 same family name, the copy in `/.fonts/` takes priority.
 
+To remove a loose font file, delete that file from the SD card.
+
 ### Option 2: Upload via web browser
 
 1. Start **File Transfer** and connect through **Join Network** or **Create Hotspot**
@@ -105,3 +107,12 @@ What this means in practice:
 - If no SD font is selected (a built-in reading font is active), there is no
   fallback and the UI again shows boxes for non-Latin text — pick an SD font
   covering that script to restore it.
+
+## Indic scripts
+
+Indic scripts need shaping: vowel signs move around their consonants and
+consonant clusters join into conjuncts. CrossPoint shapes Devanagari, Bengali,
+Gurmukhi, Gujarati, Odia, Tamil, Telugu, Kannada, Malayalam, and Sinhala with
+its own OpenType shaper (`lib/OtShaper`), straight from the TTF or OTF file on
+the SD card. Text is shaped in the book's language (its `dc:language`), so
+Marathi and Nepali use their own Devanagari letterforms where the font has them.

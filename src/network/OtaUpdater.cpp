@@ -17,6 +17,7 @@
 
 #include "FirmwareBoardTag.h"
 #include "FirmwareFlasher.h"
+#include "OtaVersion.h"
 
 namespace {
 // This fork ships its own builds, so the update feed is the fork's releases, not
@@ -24,8 +25,8 @@ namespace {
 // with stock CrossPoint. The release must attach one binary per board named
 // crosspoint-<tag>-<board>.bin (release.yml does this; the T5 S3 builds are
 // "lilygo" and "lilygo-pro") and carry a plain semver tag such as "1.5.1":
-// isUpdateNewer() sscanf's three integers off the front of the tag, so a leading
-// "v" leaves it comparing garbage.
+// ota_version::isNewerThan() rejects a tag that does not start with three integers,
+// so a leading "v" would hide the update.
 constexpr char latestReleaseUrl[] = "https://api.github.com/repos/jetaudio/crosspoint-aurora/releases/latest";
 }  // namespace
 
@@ -99,54 +100,13 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate() {
 }
 
 bool OtaUpdater::isUpdateNewer() const {
-  if (!updateAvailable || latestVersion.empty() || latestVersion == CROSSPOINT_VERSION) {
+  if (!updateAvailable || latestVersion.empty()) {
     return false;
   }
-
-  // Zeroed because a tag that does not start with three integers leaves sscanf's
-  // outputs untouched, and comparing indeterminate values would offer an update at
-  // random. A malformed tag now simply reads as 0.0.0, i.e. never newer.
-  int currentMajor = 0, currentMinor = 0, currentPatch = 0;
-  int latestMajor = 0, latestMinor = 0, latestPatch = 0;
-
-  const auto currentVersion = CROSSPOINT_VERSION;
-
-  // semantic version check (only match on 3 segments)
-  // Tags on this fork have been cut both ways ("1.5.0" and "v1.5.0"). A leading
-  // 'v' leaves sscanf's outputs untouched, so the tag would read as 0.0.0 and
-  // the release would silently never be offered — step over it.
+  // Tags on this fork have been cut both ways ("1.5.0" and "v1.5.0").
   const char* latestTag = latestVersion.c_str();
   if (*latestTag == 'v' || *latestTag == 'V') ++latestTag;
-  sscanf(latestTag, "%d.%d.%d", &latestMajor, &latestMinor, &latestPatch);
-  sscanf(currentVersion, "%d.%d.%d", &currentMajor, &currentMinor, &currentPatch);
-
-  /*
-   * Compare major versions.
-   * If they differ, return true if latest major version greater than current major version
-   * otherwise return false.
-   */
-  if (latestMajor != currentMajor) return latestMajor > currentMajor;
-
-  /*
-   * Compare minor versions.
-   * If they differ, return true if latest minor version greater than current minor version
-   * otherwise return false.
-   */
-  if (latestMinor != currentMinor) return latestMinor > currentMinor;
-
-  /*
-   * Check patch versions.
-   */
-  if (latestPatch != currentPatch) return latestPatch > currentPatch;
-
-  // If we reach here, it means all segments are equal.
-  // One final check, if we're on an RC build (contains "-rc"), we should consider the latest version as newer even if
-  // the segments are equal, since RC builds are pre-release versions.
-  if (strstr(currentVersion, "-rc") != nullptr) {
-    return true;
-  }
-
-  return false;
+  return ota_version::isNewerThan(latestTag, CROSSPOINT_VERSION);
 }
 
 const std::string& OtaUpdater::getLatestVersion() const { return latestVersion; }
