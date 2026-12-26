@@ -3177,6 +3177,7 @@ void CrossPointWebServer::handleFontList() const {
   JsonDocument doc;
   bool first = true;
   for (const auto& family : families) {
+    if (family.embedded) continue;  // no files to list or delete
     doc.clear();
     doc["name"] = family.name;
 

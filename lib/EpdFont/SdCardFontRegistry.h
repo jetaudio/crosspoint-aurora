@@ -39,6 +39,8 @@ struct SdCardFontFamilyInfo {
   // (size-free). false = a directory of pre-rasterized .cpfont files.
   bool vector = false;
   bool loose = false;  // vector file directly under `root`, no family directory
+  // Linked into the firmware (EmbeddedFont.h): no `root`, no `files`.
+  bool embedded = false;
 
   // Writes the file's SD path, e.g. "/.fonts/NotoSansCJK/NotoSansCJK_14.cpfont".
   // Returns false when `outSize` is too small; `out` is then truncated.

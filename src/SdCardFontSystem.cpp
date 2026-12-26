@@ -1,5 +1,6 @@
 #include "SdCardFontSystem.h"
 
+#include <EmbeddedFont.h>
 #include <Fnv1a.h>
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
@@ -19,6 +20,12 @@
 #include "fontIds.h"
 
 namespace {
+
+#if FREEINK_DEVICE_PICCO
+// Reader family used until the user picks one: linked into the firmware in
+// private builds (EmbeddedFont.h), otherwise used when it is on the card.
+constexpr char DEFAULT_READER_FAMILY[] = "Bookerly";
+#endif
 
 #if CROSSPOINT_VECTOR_FONTS
 // Stable, non-zero renderer font id for a vector family at a size (FNV-1a of
@@ -149,6 +156,7 @@ void SdCardFontSystem::ensureLoaded(GfxRenderer& renderer) {
 #if CROSSPOINT_VECTOR_FONTS
   // The drop-cap face keeps its own file open: drop it before the files change.
   if (fontSourcesDirty) loadTtfDropCap(renderer, "");
+  ttfStandInFor_.clear();
   const auto* selected = registry_.findFamily(SETTINGS.sdFontFamilyName);
   if (selected) {
     loadTtfFamily(*selected, renderer, fontSourcesDirty);
@@ -156,14 +164,21 @@ void SdCardFontSystem::ensureLoaded(GfxRenderer& renderer) {
     unloadTtf(renderer);
   }
 #if FREEINK_DEVICE_PICCO
-  // The Picco has no built-in reader face: fall back to any installed family.
+  // The Picco has no built-in reader face: fall back to the default family, then
+  // to any other installed one.
   if (!hasReaderTtf()) {
+    const auto* preferred = registry_.findFamily(DEFAULT_READER_FAMILY);
+    if (preferred && preferred != selected) loadTtfFamily(*preferred, renderer, false);
     for (const auto& family : registry_.getFamilies()) {
-      if (&family == selected) continue;
-      loadTtfFamily(family, renderer, false);
-      if (hasReaderTtf()) {
-        snprintf(SETTINGS.sdFontFamilyName, sizeof(SETTINGS.sdFontFamilyName), "%s", family.name.c_str());
-        break;
+      if (hasReaderTtf()) break;
+      if (&family != selected && &family != preferred) loadTtfFamily(family, renderer, false);
+    }
+    if (hasReaderTtf()) {
+      // An installed family that failed to open may work next time: keep it selected.
+      if (selected) {
+        ttfStandInFor_ = selected->name;
+      } else {
+        snprintf(SETTINGS.sdFontFamilyName, sizeof(SETTINGS.sdFontFamilyName), "%s", ttfFamily_.c_str());
       }
     }
   }
@@ -230,7 +245,7 @@ int SdCardFontSystem::resolveFontId(const char* familyName, uint8_t /*pointSize*
   // Exactly one reader-size face is loaded, already at SETTINGS.fontPointSize,
   // so the size argument is implicit. ensureLoaded() must have run for the
   // current settings first.
-  if (ttfFontId_ != 0 && familyName && ttfFamily_ == familyName) return ttfFontId_;
+  if (ttfFontId_ != 0 && familyName && (ttfFamily_ == familyName || ttfStandInFor_ == familyName)) return ttfFontId_;
 #else
   (void)familyName;
 #endif
@@ -293,16 +308,24 @@ int SdCardFontSystem::loadTtfDropCap(GfxRenderer& renderer, const char* name) {
   renderer.setDropCapFontId(0);
   if (!family) return 0;
 
-  // Keep one stream open for the decorative capitals. Use the regular face;
+  // Keep one source open for the decorative capitals. Use the regular face;
   // the same FreeType renderer as the body produces outlines at drop-cap size.
-  const auto* regular = family->findFile(/*size=*/0, /*style=*/0);  // vector files are size-free
-  char path[SdCardFontFamilyInfo::PATH_BUFFER_SIZE];
-  if (!regular || !family->filePath(*regular, path, sizeof(path))) return 0;
-  dropCapTtfFile_ = Storage.open(path);
-  if (!dropCapTtfFile_) return 0;
+  if (!family->embedded) {
+    const auto* regular = family->findFile(/*size=*/0, /*style=*/0);  // vector files are size-free
+    char path[SdCardFontFamilyInfo::PATH_BUFFER_SIZE];
+    if (!regular || !family->filePath(*regular, path, sizeof(path))) return 0;
+    dropCapTtfFile_ = Storage.open(path);
+    if (!dropCapTtfFile_) return 0;
+  }
   auto font = makeUniqueNoThrow<TtfEpdFont>();
   if (font) {
-    font->addStreamSource(0, &SdCardFontRegistry::halFileRead, &dropCapTtfFile_, dropCapTtfFile_.size());
+    if (family->embedded) {
+#ifdef CROSSPOINT_EMBEDDED_FONT_FAMILY
+      font->addResidentSource(0, embeddedfont::FACES[0].start, embeddedfont::FACES[0].size());
+#endif
+    } else {
+      font->addStreamSource(0, &SdCardFontRegistry::halFileRead, &dropCapTtfFile_, dropCapTtfFile_.size());
+    }
     // Room for every initial a book is likely to open a chapter with. A framed
     // initial fills its em square, so one glyph costs up to ppem^2 / 4 bytes (2-bit);
     // a flat 24 KB held only a handful, and the ninth distinct letter came out as
@@ -332,6 +355,7 @@ void SdCardFontSystem::freeTtfSources() {
     freeink::font::PsramVector<uint8_t>().swap(s.bytes);  // actually release
     if (s.file) s.file.close();
     s.streamed = false;
+    s.flash = nullptr;
     s.size = 0;
     s.present = false;
   }
@@ -451,11 +475,24 @@ unsigned long SdCardFontSystem::prefixRead(void* ctx, const unsigned long offset
   return SdCardFontRegistry::halFileRead(&s->file, offset, buffer, count);
 }
 
+void SdCardFontSystem::useEmbeddedSources() {
+#ifdef CROSSPOINT_EMBEDDED_FONT_FAMILY
+  for (uint8_t style = 0; style < 4; ++style) {
+    const auto& face = embeddedfont::FACES[style];
+    ttfSources_[style].flash = face.start;
+    ttfSources_[style].size = face.size();
+    ttfSources_[style].present = face.size() != 0;
+  }
+#endif
+}
+
 void SdCardFontSystem::addTtfSources(TtfEpdFont& font) {
   for (uint8_t st = 0; st < 4; ++st) {
     TtfSource& s = ttfSources_[st];
     if (!s.present) continue;
-    if (s.streamed) {
+    if (s.flash) {
+      font.addResidentSource(st, s.flash, static_cast<uint32_t>(s.size));
+    } else if (s.streamed) {
       font.addStreamSource(st, &SdCardFontSystem::prefixRead, &s, s.size);
     } else {
       font.addResidentSource(st, s.bytes.data(), static_cast<uint32_t>(s.bytes.size()));
@@ -543,7 +580,9 @@ void SdCardFontSystem::loadTtfFamily(const SdCardFontFamilyInfo& family, GfxRend
 
   unloadTtf(renderer);
 
-  if (family.files.empty()) {
+  if (family.embedded) {
+    useEmbeddedSources();
+  } else if (family.files.empty()) {
     LOG_ERR("SDFS", "Vector family %s has no file", family.name.c_str());
     SETTINGS.clearSdFontFamily();
     return;

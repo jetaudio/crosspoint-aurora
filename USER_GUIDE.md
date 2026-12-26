@@ -276,7 +276,7 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
   
   - "Noto Sans" (default) - Google's sans-serif font
   - Installed SD card families
-  - On the BOOX Picco, book text always uses a TrueType family. The first usable family is selected by default.
+  - On the BOOX Picco, book text always uses a TrueType family. A family named `Bookerly` is selected first when it is available, otherwise the first usable family.
 
 - **Reader Font Size**: Choose a point size. Built-in fonts offer 12, 14, 16, and 18 pt. SD-card (TTF/OTF/TTC) fonts offer every whole size from 8 to 22 pt.
 

@@ -16,8 +16,8 @@ On BOOX Picco, put reading fonts in `/fonts` on the SD card. Copy a single
 `.ttf` there for a standalone family. To use matching regular, bold, italic
 and bold italic files, put them together in `/fonts/Family Name/`. Picco
 streams the selected family from the card. Choose it in **Settings → Reader**,
-or in **Text** from the EPUB toolbar. The first usable family is selected when
-no saved family is available.
+or in **Text** from the EPUB toolbar. When no saved family is available, Picco
+selects a family named `Bookerly` if there is one, otherwise the first usable family.
 
 Picco uses an SD font for book text. The interface keeps its own fonts so you
 can use Settings and USB Drive before installing a book font. Drop caps use

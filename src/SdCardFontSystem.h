@@ -109,6 +109,8 @@ class SdCardFontSystem {
   bool openTtfSource(uint8_t style, const std::string& path);
   // Register every present source with `font` (shared bytes / file handles).
   void addTtfSources(TtfEpdFont& font);
+  // Point ttfSources_ at the family linked into the firmware, if there is one.
+  void useEmbeddedSources();
   // Close/free all style sources.
   void freeTtfSources();
   // ReadFn for streamed sources: serves the PSRAM prefix cache first, SD after.
@@ -142,6 +144,7 @@ class SdCardFontSystem {
     freeink::font::PsramVector<uint8_t> bytes;
     HalFile file;  // open handle (streamed form)
     bool streamed = false;
+    const uint8_t* flash = nullptr;  // family linked into the firmware: `size` bytes in mapped flash
     unsigned long size = 0;
     bool present = false;
   };
@@ -156,6 +159,8 @@ class SdCardFontSystem {
   std::unique_ptr<TtfEpdFont> dropCapTtf_;
   std::string dropCapTtfFamily_;
   int dropCapTtfId_ = 0;
+  // Selected family that could not be loaded; ttf_ stands in for it.
+  std::string ttfStandInFor_;
   std::string ttfFamily_;     // loaded vector family name ("" = none)
   int ttfFontId_ = 0;         // renderer font id for ttf_ (0 = none)
   uint8_t ttfPointSize_ = 0;  // size ttf_ was built at

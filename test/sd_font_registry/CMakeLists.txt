@@ -18,3 +18,6 @@ add_vector_font_registry_test(VectorFontRegistryTest
   VectorFontRegistryFileNames.cpp
   VectorFontRegistryStyleSelection.cpp
 )
+
+add_vector_font_registry_test(EmbeddedFontRegistryTest EmbeddedFontRegistry.cpp)
+target_compile_definitions(EmbeddedFontRegistryTest PRIVATE CROSSPOINT_EMBEDDED_FONT_FAMILY="Embedded")

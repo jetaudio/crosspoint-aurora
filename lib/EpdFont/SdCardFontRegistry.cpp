@@ -1,5 +1,7 @@
 #include "SdCardFontRegistry.h"
 
+#include "EmbeddedFont.h"
+
 #if CROSSPOINT_VECTOR_FONTS
 #include <FtFont.h>
 #endif
@@ -612,6 +614,19 @@ bool SdCardFontRegistry::discover() {
 #endif
     families_.resize(MAX_SD_FAMILIES);
   }
+#if CROSSPOINT_VECTOR_FONTS && defined(CROSSPOINT_EMBEDDED_FONT_FAMILY)
+  // Listed even without a card and beyond the cap. A family of the same name on
+  // the card replaces it.
+  if (!findFamily(CROSSPOINT_EMBEDDED_FONT_FAMILY)) {
+    SdCardFontFamilyInfo family;
+    family.name = CROSSPOINT_EMBEDDED_FONT_FAMILY;
+    family.vector = true;
+    family.embedded = true;
+    const auto at = std::find_if(families_.begin(), families_.end(),
+                                 [&](const SdCardFontFamilyInfo& other) { return family.name < other.name; });
+    families_.insert(at, std::move(family));
+  }
+#endif
   shrinkToFit(families_);  // the list is read-only until the next scan
 #if CROSSPOINT_VECTOR_FONTS
   if (saved) {

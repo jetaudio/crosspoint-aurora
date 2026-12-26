@@ -175,6 +175,22 @@ device and capability flags as well as `${base.build_flags}`; a local value
 replaces its whole flag list. Follow [getting started](./getting-started.md)
 for the pinned pioarduino setup.
 
+To link a TrueType family into a personal image on a board with vector fonts, set
+`custom_embedded_font_dir` in a local environment
+([`embed_font.py`](../../scripts/embed_font.py) has the file naming rules):
+
+```ini
+[env:picco-myfont]
+extends = env:picco-gh_release
+custom_embedded_font_dir = C:/path/to/FamilyName
+```
+
+The family is then listed with the fonts on the card, and a family of the same
+name on the card replaces it. Only a family named `Bookerly`, on BOOX Picco, is
+selected by default; choose any other family in Settings. Never commit such a font or publish an image that
+contains one unless its license allows it. An update from a published release
+removes the embedded family.
+
 Use a checked-in environment such as `m5paper_v11` or `lilygo_t5s3` as a template. Extend the repo's `[base]` so the profile builds against the `freeink-sdk` submodule with all the normal deps and scripts. Gotchas worth knowing:
 
 - **Flash mode matters.** The M5Paper is `qio`; the X4-family standalone envs need `dio`. A wrong flash-mode header boots into a `partition 0 invalid magic number 0xffff` loop even though esptool verified the write.
