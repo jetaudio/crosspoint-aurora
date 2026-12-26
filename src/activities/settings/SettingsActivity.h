@@ -132,13 +132,16 @@ struct SettingInfo {
 // each category page fits most of its rows on a single screen.
 class SettingsActivity final : public UiListActivity {
  public:
-  explicit SettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
+  // openSystem: go straight on to the System page, for the return from the
+  // Wi-Fi rows' silent restart.
+  explicit SettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, bool openSystem = false);
   void onEnter() override;
   void onExit() override;
 
  private:
   static constexpr int kCategoryCount = 4;
   freeink::ui::ListItem rowItems_[kCategoryCount];
+  bool openSystemPending_ = false;
   void buildRows();
 
   // --- UiListActivity contract ---

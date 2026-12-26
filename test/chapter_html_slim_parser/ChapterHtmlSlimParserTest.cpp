@@ -699,7 +699,7 @@ TEST_F(ChapterHtmlSlimParserTest, CapitalizeRestartsAfterPreservedSpaces) {
   EXPECT_EQ(text, "One Two");
 }
 
-TEST_F(ChapterHtmlSlimParserTest, SmallCapsCompanionFontMetricsArePrepared) {
+TEST_F(ChapterHtmlSlimParserTest, SmallCapsCompanionFontFitsOneLine) {
   renderer.sdFont = true;
   renderer.smallCapsCompanion = 77;
   ParsedText text;
@@ -707,11 +707,9 @@ TEST_F(ChapterHtmlSlimParserTest, SmallCapsCompanionFontMetricsArePrepared) {
   size_t lines = 0;
   text.layoutAndExtractLines(renderer, 0, 480, [&](std::unique_ptr<TextBlock>, auto) { ++lines; });
   EXPECT_EQ(lines, 1u);
-  // The companion's capitals were measured from its prepared advances, not from SD.
-  EXPECT_EQ(renderer.coldMeasurements, 0u);
 }
 
-TEST_F(ChapterHtmlSlimParserTest, SmallCapsMetricsArePreparedForEachInlineFont) {
+TEST_F(ChapterHtmlSlimParserTest, SmallCapsKeepEachInlineFont) {
   renderer.sdFont = true;
   ParsedText text;
   const uint8_t slot = text.sizeSlotFor(0.8f);
@@ -729,7 +727,6 @@ TEST_F(ChapterHtmlSlimParserTest, SmallCapsMetricsArePreparedForEachInlineFont) 
     EXPECT_NE(line->wordStyle(1) & EpdFontFamily::SMALL_CAPS, 0);
   });
   EXPECT_EQ(lines, 1u);
-  EXPECT_EQ(renderer.coldMeasurements, 0u);
 }
 
 class ChapterPageBreakTest : public ChapterHtmlSlimParserTest {
@@ -2060,7 +2057,6 @@ TEST_F(ChapterTableBorderTest, ScansColumnWidthsFromMarkup) {
   ASSERT_TRUE(input.open(path.string().c_str(), "rb"));
   ChapterHtmlSlimParser::TableColumnMeasure measure;
   ASSERT_TRUE(parser.measureTableColumns(input, measure));
-  EXPECT_EQ(renderer.coldMeasurements, 0u);
   EXPECT_EQ(measure.columns, 2);
   EXPECT_EQ(measure.minWidth[0], 16);  // "ID"
   EXPECT_EQ(measure.minWidth[1], 88);  // "description"

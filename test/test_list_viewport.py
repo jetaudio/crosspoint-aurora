@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / "src/activities/UiListActivity.cpp").read_text()
 method = source.split("void UiListActivity::syncListViewport(", 1)[1]
 method = "void UiListActivity::syncListViewport(" + method.split(
-    "\nvoid UiListActivity::drawChrome", 1
+    "\nbool UiListActivity::hasTouchBackHeader", 1
 )[0]
 harness = r"""
 #include <components/lists/list.h>
@@ -20,6 +20,9 @@ struct UiScreen {
   void syncListViewport(fui::ListNav& nav, fui::ListProps& props, int count, int offset) {
     nav.syncToProps({0, 0, 200, height}, 20, 0, count, props, offset);
   }
+};
+struct PiccoTapPager {
+  static void reserveForList(UiScreen&, fui::ListProps&) {}
 };
 struct UiListActivity {
   fui::ListNav nav;

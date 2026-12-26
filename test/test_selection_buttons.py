@@ -126,6 +126,7 @@ struct Popup {
   std::atomic<int> selectedIndex{0};
   int pendingScroll = 0;
   bool followSelection = false;
+  static constexpr int MAX_OPTIONS = 256;
   std::vector<int> ownedStrings{0};
   std::function<void(int)> onSelectCallback;
   bool isActive() const { return active; }

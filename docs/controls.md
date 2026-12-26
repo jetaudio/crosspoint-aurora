@@ -47,7 +47,7 @@ For **Slide Switch**, choose **Frontlight** or **Night mode**. Frontlight bright
 and warmth remain available separately. When the switch controls Night mode,
 its Control Center tile is hidden.
 
-**Settings → General → Battery Monitor** shows the estimated percentage, the pack
+**Settings → System → Battery Monitor** shows the estimated percentage, the pack
 voltage and the current power source. Picco estimates charge from battery voltage
 with separate charging and discharging curves.
 

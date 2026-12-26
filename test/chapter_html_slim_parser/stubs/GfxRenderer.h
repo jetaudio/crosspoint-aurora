@@ -151,21 +151,20 @@ class GfxRenderer {
   }
   int getSpaceWidth(int, EpdFontFamily::Style) const { return 4; }
   bool sdFont = false;
-  mutable size_t coldMeasurements = 0;
+  mutable size_t measurements = 0;
+  std::function<void()> onMeasure;
   mutable std::set<std::tuple<int, uint8_t, uint32_t>> preparedAdvances;
   int getTextAdvanceX(int fontId, const char* text, EpdFontFamily::Style style, int8_t tracking = 0,
                       BidiUtils::BidiBaseDir = BidiUtils::BidiBaseDir::AUTO,
                       TextMeasureMode = TextMeasureMode::Layout) const {
+    ++measurements;
+    if (onMeasure) onMeasure();
     int width = 0;
     uint32_t previous = 0;
     while (const uint32_t cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&text))) {
       if (utf8IsCombiningMark(cp)) continue;
       const uint32_t measured = (style & EpdFontFamily::SMALL_CAPS) ? utf8SmallCapsUpper(cp) : cp;
       const bool fromCompanion = measured != cp && smallCapsCompanion != 0;
-      const int measuredFont = fromCompanion ? smallCapsCompanion : fontId;
-      if (sdFont && !preparedAdvances.count({measuredFont, static_cast<uint8_t>(style) & 3, measured})) {
-        ++coldMeasurements;
-      }
       const int advance = fromCompanion ? smallCapsAdvance : (style & EpdFontFamily::BOLD) ? boldGlyphAdvance : 8;
       width += advance + trackingBetween(previous, cp, tracking);
       previous = cp;

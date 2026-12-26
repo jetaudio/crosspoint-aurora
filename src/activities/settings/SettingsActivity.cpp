@@ -44,8 +44,8 @@ fui::BitmapRef categoryIcon(const Category category) {
 }
 }  // namespace
 
-SettingsActivity::SettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
-    : UiListActivity("Settings", renderer, mappedInput) {
+SettingsActivity::SettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const bool openSystem)
+    : UiListActivity("Settings", renderer, mappedInput), openSystemPending_(openSystem) {
   static_assert(sizeof(kCategories) / sizeof(kCategories[0]) == kCategoryCount);
   buildRows();
 }
@@ -78,6 +78,13 @@ void SettingsActivity::onExit() {
 const char* SettingsActivity::headerTitle() const { return tr(STR_SETTINGS_TITLE); }
 
 bool SettingsActivity::handleCustomInput() {
+  if (openSystemPending_) {
+    openSystemPending_ = false;
+    for (int i = 0; i < kCategoryCount; ++i) {
+      if (kCategories[i].category == SettingsCategoryActivity::Category::System) activateIndex(i);
+    }
+    return true;
+  }
   // Aurora: this is the Settings tab's landing screen, so the dock under it
   // switches tabs by tap, and the front Left/Right walk it.
   if (!GUI.ownsHomeLayout()) return false;

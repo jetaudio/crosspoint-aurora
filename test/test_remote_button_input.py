@@ -28,7 +28,7 @@ methods = []
 for signature, following in (
     ("bool MappedInputManager::powerDoubleClickEnabled(", "void MappedInputManager::update("),
     ("void MappedInputManager::update(", "bool MappedInputManager::isNavDirectionSwapped("),
-    ("bool MappedInputManager::wasHomeGesture(", "bool MappedInputManager::wasLightPanelGesture("),
+    ("bool MappedInputManager::wasHomeGesture(", "bool MappedInputManager::menuActionRequested ="),
     ("bool MappedInputManager::injectRemoteClick(", "bool MappedInputManager::wasLongPressed("),
     ("bool MappedInputManager::menuActionRequested =", "bool MappedInputManager::wasLightPanelGesture("),
     ("bool MappedInputManager::isPressed(", "MappedInputManager::Labels MappedInputManager::mapLabels("),
@@ -494,6 +494,7 @@ void runButtonAction(uint8_t action) {
   slept = true;
 }
 bool dispatchConfigurableButtons() { return false; }
+void enterDeepSleep(bool = false, const char* = "other", bool = false) { slept = true; }
 void dispatchSleep(MappedInputManager& mappedInputManager, HalGPIO& gpio,
                    bool powerDoubleClickEnabled, unsigned long allowSleepAt,
                    unsigned long loopStartTime = millis()) {

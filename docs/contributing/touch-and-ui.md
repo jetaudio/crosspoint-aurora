@@ -157,7 +157,7 @@ profile. CrossPoint's CI and release workflows currently cover:
 | Onyx BOOX Picco | `picco` | ESP32-S3 |
 | Waveshare ESP32-S3-ePaper-3.97 | `ws397` | ESP32-S3 |
 | M5Paper v1.1 | `m5paper_v11` | ESP32 |
-| LilyGo T5 S3 | `lilygo_t5s3` | ESP32-S3 |
+| LilyGo T5 S3 | `lilygo` | ESP32-S3 |
 | M5Stack PaperS3 | `papers3` | ESP32-S3 |
 
 Build with `pio run -e <environment>`. X3 and X4 share a binary with runtime
@@ -191,7 +191,7 @@ selected by default; choose any other family in Settings. Never commit such a fo
 contains one unless its license allows it. An update from a published release
 removes the embedded family.
 
-Use a checked-in environment such as `m5paper_v11` or `lilygo_t5s3` as a template. Extend the repo's `[base]` so the profile builds against the `freeink-sdk` submodule with all the normal deps and scripts. Gotchas worth knowing:
+Use a checked-in environment such as `m5paper_v11` or `lilygo` as a template. Extend the repo's `[base]` so the profile builds against the `freeink-sdk` submodule with all the normal deps and scripts. Gotchas worth knowing:
 
 - **Flash mode matters.** The M5Paper is `qio`; the X4-family standalone envs need `dio`. A wrong flash-mode header boots into a `partition 0 invalid magic number 0xffff` loop even though esptool verified the write.
 - **Device flags select board profiles.** Most profiles use one `FREEINK_DEVICE_*` flag; the C3 X3/X4 profile deliberately enables both. See `freeink-sdk/platformio.sample.ini` for SDK reference environments and `BoardConfig` for capability defaults.

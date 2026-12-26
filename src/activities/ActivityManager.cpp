@@ -361,8 +361,9 @@ void ActivityManager::goToUsbDrive() {
 }
 
 void ActivityManager::goToSettings(const SettingsSection openSection) {
-  if (openSection == SettingsSection::End && GUI.ownsHomeLayout()) {
-    replaceActivity(std::make_unique<SettingsActivity>(renderer, mappedInput));
+  if (GUI.ownsHomeLayout()) {
+    // Its System page holds the Wi-Fi rows, the only section asked for by name.
+    replaceActivity(std::make_unique<SettingsActivity>(renderer, mappedInput, openSection == SettingsSection::Network));
     return;
   }
   replaceActivity(std::make_unique<SettingsListActivity>(renderer, mappedInput, openSection));

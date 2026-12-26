@@ -211,9 +211,7 @@ void TextSettingsActivity::buildScreen(UiScreen& screen) {
 }
 
 void TextSettingsActivity::drawChrome() {
-  const auto pageWidth = renderer.getScreenWidth();
-
-  GUI.drawHeader(renderer, Rect{0, metrics_.topPadding, pageWidth, metrics_.headerHeight},
+  GUI.drawHeader(renderer, UITheme::getInstance().getHeaderRect(renderer, true, false),
                  backHeader(StrId::STR_ACTION_BACK));
 
 #if FREEINK_DEVICE_PICCO

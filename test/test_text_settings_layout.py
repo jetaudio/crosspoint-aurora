@@ -21,7 +21,7 @@ def method(source, signature):
 
 # Exercise production geometry with the real SDK screen and list components,
 # without SD storage or the activity manager. Text measurements use the real UI fonts.
-enter = activity.split("  metrics_ =", 1)[1].split("\n  fonts_.clear();", 1)[0]
+enter = activity.split("  metrics_ =", 1)[1].split("\n  rebuildRows();", 1)[0]
 build = activity.split("void TextSettingsActivity::buildScreen(UiScreen& screen) {", 1)[1]
 rows = "  fui::ListProps props;" + build.split("  fui::ListProps props;", 1)[1]
 rows = rows.split("\nvoid TextSettingsActivity::drawChrome() {", 1)[0]
@@ -34,6 +34,7 @@ chrome = activity.split("void TextSettingsActivity::drawChrome() {", 1)[1]
 chrome = chrome.split("\nvoid TextSettingsActivity::drawFooter()", 1)[0]
 preview_caption = "void renderPreview(" + preview.split("void renderPreview(", 1)[1]
 preview_caption = preview_caption.split("\n  const int fontId =", 1)[0] + "\n}\n"
+preview_caption = re.sub(r"(const bool \w+)\) \{", r"\1 = true) {", preview_caption, count=1)
 preview_caption = preview_caption.replace(
     "{\n",
     "{\n  renderer.preview = bounds;\n"
@@ -110,9 +111,7 @@ struct TextSettingsActivity {
   GfxRenderer renderer;
   ThemeMetrics metrics_;
   int afterHeader = 0, previewHeight = 0;
-  struct Entry { std::string name; };
-  std::vector<Entry> fonts_{{"Bitter"}}, sizes_{{"12 pt"}};
-  int currentFamilyIndex_ = 0, currentSizeIndex_ = 0;
+  std::string fontSummary() const { return "Bitter, 12 pt"; }
   textsettings::PreviewLayout previewLayout_;
   std::vector<fui::ListItem> rowItems_;
   fui::ListNav nav;

@@ -536,7 +536,11 @@ pluginhttp::Headers PluginCatalogActivity::substitutedHeaders(const pluginhttp::
 
 pluginhttp::RequestSpec PluginCatalogActivity::substitutedRequest(const pluginhttp::RequestSpec& req,
                                                                   const Item* item) const {
-  return {substituted(req.url, item), req.method, substituted(req.body, item), substitutedHeaders(req.headers, item)};
+  // The version can hold a "+", which a query string would turn into a space.
+  std::string url = req.url;
+  substituteAll(url, "{firmware_version}", pluginhttp::urlEncodeQuery(CROSSPOINT_VERSION));
+  return {substituted(std::move(url), item), req.method, substituted(req.body, item),
+          substitutedHeaders(req.headers, item)};
 }
 
 std::string PluginCatalogActivity::substituted(std::string tpl, const Item* item) const {

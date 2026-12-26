@@ -11,11 +11,13 @@ class DessenNetworkGuardTests(unittest.TestCase):
     def check_guard(self, operation, transport):
         case = SOURCE.split(f"case Op::{operation}: {{", 1)[1].split("case Op::", 1)[0]
         guard = re.search(
-            r"if\s*\(WiFi\.status\(\)\s*!=\s*WL_CONNECTED\)\s*\{\s*"
+            r"if\s*\(!networkReady\(url\)\)\s*\{\s*"
             r"result_\s*=\s*DSN_ERR_IO;\s*break;\s*\}", case
         )
         self.assertIsNotNone(guard)
         self.assertLess(guard.end(), case.index(transport))
+        ready = SOURCE.split("bool networkReady(const char* url) {", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("return WiFi.status() == WL_CONNECTED;", ready)
 
     def test_http_requires_connected_wifi(self):
         self.check_guard("Net", "HttpDownloader::request(")

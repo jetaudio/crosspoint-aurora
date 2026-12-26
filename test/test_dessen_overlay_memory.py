@@ -7,7 +7,9 @@ NET=(ROOT/"CrosspointServices.cpp").read_text(encoding="utf-8")
 class OverlayMemoryTests(unittest.TestCase):
     def test_refresh(self):
         render=APP.split("void DessenAppActivity::render(",1)[1]
-        self.assertEqual(render.count("mappedInput.hasTouch() && storeOverlayFrame()"),2)
+        frame=APP.split("void DessenAppActivity::showFrame()",1)[1].split("\n}\n",1)[0]
+        for body in (frame,render):
+            self.assertEqual(body.count("mappedInput.hasTouch() && storeOverlayFrame()"),1)
         self.assertNotIn("renderer.storeBwBuffer()",render)
     def test_reserve(self):
         helper=APP.split("bool DessenAppActivity::storeOverlayFrame()",1)[1].split("void DessenAppActivity::openKeyboard()",1)[0]

@@ -74,12 +74,16 @@ class SdCardFontSystem {
   /// without waiting for the reader activity to run ensureLoaded().
   void refreshIfDirty() {
     if (registryDirty_.exchange(false, std::memory_order_acquire)) {
-      registry_.discover();
+      scanFonts();
       fontSourcesDirty_.store(true, std::memory_order_release);
     }
   }
 
  private:
+  // Re-scan the card, noting whether the saved reader family could not be read.
+  void scanFonts();
+  bool readerUnavailable_ = false;
+
   // Keep the selected drop-cap face loaded in step with the reader's size
   // setting. The face is chosen by SETTINGS.dropCapFontName (independent of the
   // body-font selection) and loaded as its own TrueType face so the enlarged
@@ -157,9 +161,9 @@ class SdCardFontSystem {
   int loadTtfDropCap(GfxRenderer& renderer, const char* name);
   HalFile dropCapTtfFile_;
   std::unique_ptr<TtfEpdFont> dropCapTtf_;
-  std::string dropCapTtfFamily_;
+  std::string dropCapRequest_;
   int dropCapTtfId_ = 0;
-  // Selected family that could not be loaded; ttf_ stands in for it.
+  // Selected family that could not be read; ttf_ stands in for it.
   std::string ttfStandInFor_;
   std::string ttfFamily_;     // loaded vector family name ("" = none)
   int ttfFontId_ = 0;         // renderer font id for ttf_ (0 = none)

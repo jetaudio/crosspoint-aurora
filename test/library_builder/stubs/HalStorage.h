@@ -1,5 +1,7 @@
 #pragma once
 
+#include <fcntl.h>
+
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -8,6 +10,13 @@
 #include <string>
 #include <vector>
 
+// Some C libraries define these as macros in headers the standard library pulls in.
+#undef O_WRONLY
+#undef O_CREAT
+#undef O_TRUNC
+#undef O_APPEND
+#undef O_RDWR
+#undef O_AT_END
 inline constexpr int O_WRONLY = 1, O_CREAT = 2, O_TRUNC = 4, O_APPEND = 8, O_RDWR = 16, O_AT_END = 32;
 
 namespace fake {

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <fcntl.h>
+
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -9,6 +11,10 @@ inline bool failNextWrite = false;
 inline bool failNextClose = false;
 }  // namespace HalFileTest
 
+// Some C libraries define these as macros in headers the standard library pulls in.
+#undef O_WRITE
+#undef O_CREAT
+#undef O_TRUNC
 constexpr int O_WRITE = 1;
 constexpr int O_CREAT = 2;
 constexpr int O_TRUNC = 4;

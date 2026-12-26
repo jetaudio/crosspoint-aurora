@@ -49,9 +49,15 @@ TEST_F(NextBookFinderTest, ExcludesHiddenFileNames) {
 }
 
 TEST_F(NextBookFinderTest, ExcludesFilesInsideHiddenDirectories) {
+  fake::add("/.Private/A.txt");
+  fake::add("/.Private/B.txt");
+  EXPECT_TRUE(NextBookFinder::findNextBooks("/.Private/A.txt", 5).empty());
+}
+
+TEST_F(NextBookFinderTest, TreatsTheHiddenBooksRootAsAShelf) {
   fake::add("/.Books/A.txt");
   fake::add("/.Books/B.txt");
-  EXPECT_TRUE(NextBookFinder::findNextBooks("/.Books/A.txt", 5).empty());
+  EXPECT_EQ(NextBookFinder::findNextBooks("/.Books/A.txt", 5), std::vector<std::string>{"B.txt"});
 }
 
 TEST_F(NextBookFinderTest, PreservesNaturalOrderAndLimit) {

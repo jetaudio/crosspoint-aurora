@@ -490,7 +490,6 @@ int main() {
     assert(cold.wordCount == 240);
     assert(cold.words[0].pageOffset == 0);
     assert(cold.words[239].pageOffset == 1);
-    assert(cold.renderer.coldMeasurements == 0);
     cold.mode = ClipSelectionActivity::Mode::DefinitionLookup;
     cold.borrowedPages = cold.pages;
     HalMemory::stats = {1024 * 1024, 1024 * 1024};

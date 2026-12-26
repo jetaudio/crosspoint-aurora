@@ -122,6 +122,7 @@ bool HalGPIO::touchEdgeLatched() const {
 #endif
 }
 
+#if CROSSPOINT_TOUCH_EDGE_LATCH
 void HalGPIO::armTouchSleepWake() {
   if (!touchEdgeLatched()) return;
   const auto pin = static_cast<gpio_num_t>(BoardConfig::ACTIVE.touch.irq);
@@ -135,7 +136,13 @@ void HalGPIO::disarmTouchSleepWake() {
   gpio_wakeup_disable(pin);
   gpio_set_intr_type(pin, GPIO_INTR_ANYEDGE);
   gpio_intr_enable(pin);
+  // A report that arrived meanwhile holds INT low and brings no further edge.
+  if (gpio_get_level(pin) == 0) s_touchEdge.store(true, std::memory_order_relaxed);
 }
+#else
+void HalGPIO::armTouchSleepWake() {}
+void HalGPIO::disarmTouchSleepWake() {}
+#endif
 
 void HalGPIO::begin() {
 #if FREEINK_MCU_C3

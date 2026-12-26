@@ -843,6 +843,9 @@ truncation guard: a build cut short by a power failure cannot pass.
 
 ## `.cpfont` shaping section
 
+This firmware reads TTF and OTF fonts only and ignores `.cpfont` files; the section
+is kept here for tools that share the format with CrossPoint.
+
 A style that shapes an Indic script carries a shaping section after every
 style's bitmap data. Its absolute file offset is the style TOC's last `u32`
 (`shapingOffset`); 0 means the style has none. Readers that predate the
