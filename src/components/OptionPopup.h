@@ -9,7 +9,7 @@
 
 #include "GfxRenderer.h"
 #include "MappedInputManager.h"
-#include "components/PiccoTapPager.h"
+#include "components/TapPager.h"
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
 
@@ -91,7 +91,7 @@ class OptionPopup {
           requestUpdate();
           return true;
         }
-        if (event && event.action == PiccoTapPager::ACTION) {
+        if (event && event.action == TapPager::ACTION) {
           pendingScroll.fetch_add(event.value * visibleOptions.load());
           haptic_feedback::touchAction();
           requestUpdate();
@@ -304,8 +304,8 @@ class OptionPopup {
     const int cancelSpace = needsCancel ? cancelHeight + props.gap : 0;
     const int capacity =
         std::clamp(1 + (maxHeight - cancelSpace - singleOptionHeight) / step, 1, static_cast<int>(count));
-    const bool pager = BoardConfig::isPicco() && capacity < count;
-    const int pagerSpace = pager ? PiccoTapPager::HEIGHT + props.gap : 0;
+    const bool pager = TapPager::enabled() && capacity < count;
+    const int pagerSpace = pager ? TapPager::HEIGHT + props.gap : 0;
     const int footerHeight = cancelSpace + pagerSpace;
     const int visibleCount =
         std::clamp(1 + (maxHeight - footerHeight - singleOptionHeight) / step, 1, static_cast<int>(count));
@@ -341,8 +341,8 @@ class OptionPopup {
     frame.hit(dialogRect, ACTION_CHROME, 0, fui::InputTouch);
     fui::optionDialog(frame, dialogRect, props);
     if (pager) {
-      const int16_t pagerTop = static_cast<int16_t>(inner.bottom() - cancelSpace - PiccoTapPager::HEIGHT);
-      PiccoTapPager::drawButtons(frame, fui::Rect{inner.x, pagerTop, inner.width, PiccoTapPager::HEIGHT});
+      const int16_t pagerTop = static_cast<int16_t>(inner.bottom() - cancelSpace - TapPager::HEIGHT);
+      TapPager::drawButtons(frame, fui::Rect{inner.x, pagerTop, inner.width, TapPager::HEIGHT});
     }
     if (cancelHeight > 0) {
       fui::ButtonProps cancel;

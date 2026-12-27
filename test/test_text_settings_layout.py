@@ -95,7 +95,7 @@ struct UITheme {
 #define tr(id) id
 enum class StrId { STR_ACTION_BACK };
 inline const char* backHeader(StrId) { return "Back"; }
-struct PiccoTapPager {
+struct TapPager {
   template <typename S, typename P>
   static void reserveForList(S&, P&) {}
 };

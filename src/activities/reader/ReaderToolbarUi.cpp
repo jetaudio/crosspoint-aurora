@@ -11,7 +11,7 @@
 
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
-#include "components/PiccoTapPager.h"
+#include "components/TapPager.h"
 #include "components/UITheme.h"
 #include "components/icons/headerIcons.h"
 #include "components/icons/readerToolbarIcons.h"
@@ -88,7 +88,7 @@ ReaderToolbarUi::Routed ReaderToolbarUi::route(const MappedInputManager& input) 
   pending_ = Routed{};
   // routeHeld: the scrub track is a drag target, so held frames must reach it.
   const auto touch = routeTouch(input, false, /*routeHeld=*/true);
-  if (touch.event.action == PiccoTapPager::ACTION) {
+  if (touch.event.action == TapPager::ACTION) {
     pending_.event = Event::Page;
     pending_.value = touch.event.value;
   }
@@ -376,8 +376,8 @@ void ReaderToolbarUi::buildPanel(UiScreen& screen) {
       static_cast<int16_t>((safe.height * (landscape ? kLandscapePanelHeightPercent : kPanelHeightMaxPercent)) / 100);
   int sheetRows = (target - chrome + rowGap) / rowStride;
   if (static_cast<int16_t>(chrome + (sheetRows + 1) * rowStride - rowGap) <= cap) ++sheetRows;
-  const bool pager = BoardConfig::isPicco() && model_.itemCount > sheetRows;
-  const int16_t pagerHeight = pager ? PiccoTapPager::HEIGHT : 0;
+  const bool pager = TapPager::enabled() && model_.itemCount > sheetRows;
+  const int16_t pagerHeight = pager ? TapPager::HEIGHT : 0;
   if (pager && chrome + pagerHeight + sheetRows * rowStride - rowGap > cap) --sheetRows;
   if (model_.itemCount > 0 && sheetRows > model_.itemCount) sheetRows = model_.itemCount;
   if (sheetRows < 1) sheetRows = 1;
@@ -422,7 +422,7 @@ void ReaderToolbarUi::buildPanel(UiScreen& screen) {
   // rowInset pulls the rows back to the title's spaceLg alignment.
   listProps_.rowInset = tokens.spaceLg;
   if (pager) {
-    PiccoTapPager::drawButtons(screen.frame(), screen.takeBottom(pagerHeight));
+    TapPager::drawButtons(screen.frame(), screen.takeBottom(pagerHeight));
   }
   const fui::Rect listRect = screen.body();
   const int count = std::max(0, model_.itemCount);

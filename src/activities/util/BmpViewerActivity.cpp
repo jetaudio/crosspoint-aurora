@@ -15,6 +15,7 @@
 
 #include "CrossPointSettings.h"
 #include "activities/util/ConfirmationActivity.h"
+#include "components/TapPager.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "util/BookCacheUtils.h"
@@ -25,7 +26,7 @@ constexpr char CUSTOM_SLEEP_TMP_BMP[] = "/sleep.bmp.tmp";
 constexpr char JPEG_SLEEP_TMP_PXC[] = "/sleep.bmp.pxc.tmp";
 constexpr char TRANSPARENT_SLEEP_ROOT_BMP[] = "/sleep-overlay.bmp";
 constexpr char TRANSPARENT_SLEEP_ROOT_PNG[] = "/sleep-overlay.png";
-constexpr int PICCO_NAV_BAR_HEIGHT = 42;
+constexpr int TOUCH_NAV_BAR_HEIGHT = 42;
 constexpr size_t COPY_BUFFER_SIZE = 2048;
 
 RenderConfig fitImage(const ImageDimensions& dimensions, const GfxRenderer& renderer, const int top = 0) {
@@ -107,12 +108,12 @@ bool BmpViewerActivity::canSetSleepCover() const {
 }
 
 void BmpViewerActivity::drawViewerControls(const MappedInputManager::Labels& labels) const {
-  if (!BoardConfig::isPicco()) {
+  if (!TapPager::enabled()) {
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
     return;
   }
   const int width = renderer.getScreenWidth();
-  renderer.fillRect(0, 0, width, PICCO_NAV_BAR_HEIGHT, false);
+  renderer.fillRect(0, 0, width, TOUCH_NAV_BAR_HEIGHT, false);
   renderer.drawText(UI_10_FONT_ID, 12, 12, tr(STR_ACTION_BACK));
   if (currentImageIndex > 0) renderer.drawText(UI_10_FONT_ID, width / 2 - 5, 12, "<");
   if (currentImageIndex >= 0 && currentImageIndex + 1 < static_cast<int>(siblingImages.size())) {
@@ -130,7 +131,7 @@ bool BmpViewerActivity::renderImage() {
   if (!decoder.getDimensions(filePath, dimensions)) return false;
   if (dimensions.width <= 0 || dimensions.height <= 0) return false;
 
-  const auto config = fitImage(dimensions, renderer, BoardConfig::isPicco() ? PICCO_NAV_BAR_HEIGHT : 0);
+  const auto config = fitImage(dimensions, renderer, TapPager::enabled() ? TOUCH_NAV_BAR_HEIGHT : 0);
   const bool hasPrevious = siblingImages.size() > 1 && currentImageIndex > 0;
   const bool hasNext = siblingImages.size() > 1 && currentImageIndex != -1 &&
                        currentImageIndex < static_cast<int>(siblingImages.size()) - 1;
@@ -208,7 +209,7 @@ void BmpViewerActivity::onEnter() {
     // 2. Parse headers to get dimensions
     if (bitmap.parseHeaders() == BmpReaderError::Ok) {
       int x, y;
-      const int viewTop = BoardConfig::isPicco() ? PICCO_NAV_BAR_HEIGHT : 0;
+      const int viewTop = TapPager::enabled() ? TOUCH_NAV_BAR_HEIGHT : 0;
       const int viewHeight = pageHeight - viewTop;
 
       if (bitmap.getWidth() > pageWidth || bitmap.getHeight() > viewHeight) {
@@ -477,10 +478,10 @@ void BmpViewerActivity::loop() {
     return;
   }
 
-  if (BoardConfig::isPicco()) {
+  if (TapPager::enabled()) {
     int x = 0;
     int y = 0;
-    if (mappedInput.wasScreenTapped(x, y) && y < PICCO_NAV_BAR_HEIGHT) {
+    if (mappedInput.wasScreenTapped(x, y) && y < TOUCH_NAV_BAR_HEIGHT) {
       const int width = renderer.getScreenWidth();
       if (x < width / 3) {
         activityManager.goToFileBrowser(filePath);

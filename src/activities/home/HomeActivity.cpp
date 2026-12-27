@@ -18,7 +18,7 @@
 #include "MappedInputManager.h"
 #include "RecentBooksStore.h"
 #include "activities/util/HomeTabBar.h"
-#include "components/PiccoTapPager.h"
+#include "components/TapPager.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "util/BookProgress.h"
@@ -245,9 +245,8 @@ bool HomeActivity::handleListTouch(const HomeHitLayout& hit, const int listCount
   if (mappedInput.wasScreenTapped(tx, ty) && ty < hit.barTop) {
     if (BoardConfig::isPicco() && listCount - 1 > hit.pageItems && hit.pageItems > 0) {
       const int padding = UITheme::getInstance().getMetrics().contentSidePadding;
-      const Rect bar{padding, hit.barTop - PiccoTapPager::HEIGHT, renderer.getScreenWidth() - 2 * padding,
-                     PiccoTapPager::HEIGHT};
-      if (const int step = PiccoTapPager::direction(bar, tx, ty)) {
+      const Rect bar{padding, hit.barTop - TapPager::HEIGHT, renderer.getScreenWidth() - 2 * padding, TapPager::HEIGHT};
+      if (const int step = TapPager::direction(bar, tx, ty)) {
         homeListIndex = std::clamp(std::max(1, homeListIndex) + step * hit.pageItems, 1, listCount - 1);
         requestUpdate();
         return true;

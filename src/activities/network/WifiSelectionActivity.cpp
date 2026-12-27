@@ -14,7 +14,7 @@
 #include "MappedInputManager.h"
 #include "WifiCredentialStore.h"
 #include "activities/util/KeyboardEntryActivity.h"
-#include "components/PiccoTapPager.h"
+#include "components/TapPager.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "util/PluginEvents.h"
@@ -721,7 +721,7 @@ void WifiSelectionActivity::loop() {
     // rects; route the snapshot and let onRowEvent dispatch. Long-press on a
     // network row fires "forget" while the finger is down.
     const auto route = routeTouch(mappedInput, /*withLongPress=*/true);
-    if (route.event.action == PiccoTapPager::ACTION) {
+    if (route.event.action == TapPager::ACTION) {
       listNav.requestScroll(route.event.value * listNav.inputPageRows());
       requestUpdate();
       return;
@@ -878,7 +878,7 @@ void WifiSelectionActivity::buildListScreen(UiScreen& screen) {
   props.balanceWrappedLabelWithValue = false;
   listNav.selected = static_cast<int>(selectedNetworkIndex);
   props.partialTrailingRow = true;
-  PiccoTapPager::reserveForList(screen, props);
+  TapPager::reserveForList(screen, props);
   screen.syncListViewport(listNav, props, static_cast<int>(networks.size()));
   screen.list(props);
 }

@@ -9,7 +9,17 @@
 #include "components/themes/BaseTheme.h"
 #include "fontIds.h"
 
-namespace PiccoTapPager {
+// Visible previous/next buttons under a list that does not fit: a tap
+// equivalent for the swipe on every touch board.
+namespace TapPager {
+inline bool enabled() {
+#if FREEINK_CAP_TOUCH
+  return BoardConfig::hasTouch();
+#else
+  return false;
+#endif
+}
+
 inline constexpr int16_t HEIGHT = 44;
 inline constexpr freeink::ui::ActionId ACTION = 0x7ff0;
 
@@ -80,7 +90,7 @@ void drawButtons(freeink::ui::Frame<Capacity>& frame, const freeink::ui::Rect& b
 
 inline void reserveForList(UiAppHost::UiScreen& screen, const freeink::ui::ListProps& props) {
   namespace fui = freeink::ui;
-  if (!BoardConfig::isPicco() || props.count < 2) return;
+  if (!enabled() || props.count < 2) return;
   const auto body = screen.contentRect();
   const auto themed = screen.resolveListProps(props);
   if (body.height <= HEIGHT) return;
@@ -97,4 +107,4 @@ inline void reserveForList(UiAppHost::UiScreen& screen, const freeink::ui::ListP
   const auto band = screen.takeBottom(HEIGHT, screen.theme().spaceSm);
   drawButtons(screen.frame(), band);
 }
-}  // namespace PiccoTapPager
+}  // namespace TapPager

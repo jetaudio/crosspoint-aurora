@@ -21,7 +21,7 @@ struct UiScreen {
     nav.syncToProps({0, 0, 200, height}, 20, 0, count, props, offset);
   }
 };
-struct PiccoTapPager {
+struct TapPager {
   static void reserveForList(UiScreen&, fui::ListProps&) {}
 };
 struct UiListActivity {

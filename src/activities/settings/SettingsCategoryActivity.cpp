@@ -249,14 +249,12 @@ std::vector<SettingInfo> collectSettings(const Category category) {
       out.push_back(SettingInfo::Action(StrId::STR_OPDS_SERVERS, SettingAction::OPDSBrowser));
       out.push_back(SettingInfo::Action(StrId::STR_BATTERY_MONITOR, SettingAction::BatteryMonitor));
       out.push_back(SettingInfo::Action(StrId::STR_CLEAR_READING_CACHE, SettingAction::ClearCache));
-      if (BoardConfig::isPicco()) {
-        if (bleturner::status().compiledIn) {
-          out.push_back(SettingInfo::Action(StrId::STR_BT_PAGE_TURNER, SettingAction::Bluetooth));
-        }
-#if FREEINK_CAP_USB_MSC
-        out.push_back(SettingInfo::Action(StrId::STR_USB_DRIVE, SettingAction::UsbDrive));
-#endif
+      if (bleturner::status().compiledIn) {
+        out.push_back(SettingInfo::Action(StrId::STR_BT_PAGE_TURNER, SettingAction::Bluetooth));
       }
+#if FREEINK_CAP_USB_MSC
+      out.push_back(SettingInfo::Action(StrId::STR_USB_DRIVE, SettingAction::UsbDrive));
+#endif
       // A Picco still on the stock single-slot partition table has no inactive
       // slot to write an update into; partitions_picco.csv adds one.
       if (!BoardConfig::isPicco() || esp_ota_get_next_update_partition(nullptr) != nullptr) {
@@ -447,7 +445,6 @@ void SettingsCategoryActivity::activateSetting(const SettingInfo& setting) {
     openSleepTimeoutPicker();
     return;
   }
-#if FREEINK_DEVICE_PICCO
   if (setting.nameId == StrId::STR_DROP_CAP_FONT_SIZE) {
     // A percentage is picked from a list, not stepped through one tap at a time.
     constexpr int minScale = CrossPointSettings::DROP_CAP_FONT_SCALE_MIN;
@@ -465,7 +462,6 @@ void SettingsCategoryActivity::activateSetting(const SettingInfo& setting) {
     });
     return;
   }
-#endif
 
   if (setting.type == SettingType::TOGGLE && setting.valuePtr != nullptr) {
     SETTINGS.*(setting.valuePtr) = !(SETTINGS.*(setting.valuePtr));

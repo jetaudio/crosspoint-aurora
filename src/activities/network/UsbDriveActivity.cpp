@@ -106,7 +106,7 @@ void UsbDriveActivity::loop() {
   }
 
   const bool canExitWithInput = state == State::WaitingForHost || startFailed;
-  if (canExitWithInput && BoardConfig::isPicco()) {
+  if (canExitWithInput && mappedInput.hasTouch()) {
     int tx = 0;
     int ty = 0;
     const auto& metrics = UITheme::getInstance().getMetrics();

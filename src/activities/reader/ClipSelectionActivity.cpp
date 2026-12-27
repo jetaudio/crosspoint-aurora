@@ -19,7 +19,7 @@
 #include "activities/ActivityResult.h"
 #include "clippings/ClippingText.h"
 #include "clippings/SelectionGeometry.h"
-#include "components/PiccoTapPager.h"
+#include "components/TapPager.h"
 #include "components/UIScale.h"
 #include "components/UITheme.h"
 #include "util/DictionaryRegistry.h"
@@ -485,7 +485,7 @@ void ClipSelectionActivity::loop() {
   }
   if (!touchDragSelecting && mappedInput.wasScreenTapped(touchX, touchY)) {
     if (BoardConfig::isPicco()) {
-      if (const int step = PiccoTapPager::direction(tapPagerRect(), touchX, touchY, true)) {
+      if (const int step = TapPager::direction(tapPagerRect(), touchX, touchY, true)) {
         if (step == 2) {
           tapPagerAtTop = !tapPagerAtTop;
           requestUpdate();
@@ -698,8 +698,7 @@ int ClipSelectionActivity::actionAt(const int x, const int y) const {
 Rect ClipSelectionActivity::tapPagerRect() const {
   if (pageCount() <= 1) return {};
   const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
-  return Rect{safe.x, tapPagerAtTop ? safe.y : safe.y + safe.height - PiccoTapPager::HEIGHT, safe.width,
-              PiccoTapPager::HEIGHT};
+  return Rect{safe.x, tapPagerAtTop ? safe.y : safe.y + safe.height - TapPager::HEIGHT, safe.width, TapPager::HEIGHT};
 }
 
 Rect ClipSelectionActivity::actionRect() const {
@@ -897,7 +896,7 @@ void ClipSelectionActivity::render(RenderLock&&) {
   if (BoardConfig::isPicco()) {
     const auto bar = tapPagerRect();
     if (bar.height > 0) {
-      PiccoTapPager::draw(renderer, bar, tapPagerAtTop ? tr(STR_DIR_DOWN) : tr(STR_DIR_UP));
+      TapPager::draw(renderer, bar, tapPagerAtTop ? tr(STR_DIR_DOWN) : tr(STR_DIR_UP));
     }
   }
   renderer.displayBuffer();

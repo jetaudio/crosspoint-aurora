@@ -18,7 +18,7 @@
 #include "CrossPointSettings.h"
 #include "RecentBooksStore.h"
 #include "components/HeaderBackTapTarget.h"
-#include "components/PiccoTapPager.h"
+#include "components/TapPager.h"
 #include "components/UITheme.h"
 #include "components/icons/book.h"
 #include "components/icons/cover.h"
@@ -324,7 +324,7 @@ void AuroraTheme::drawHomeScreen(GfxRenderer& renderer, Rect content, const std:
 
   const int barTop = content.height - kBottomBarHeight;
   const int listTop = underlineY + 12;
-  const int pagerHeight = BoardConfig::isPicco() ? PiccoTapPager::HEIGHT : 0;
+  const int pagerHeight = BoardConfig::isPicco() ? TapPager::HEIGHT : 0;
   const int listHeight = std::max(0, barTop - listTop - pagerHeight);
 
   // Recent-book cards: cover (left) + title / author / read-% (right). No progress bar here
@@ -393,7 +393,7 @@ void AuroraTheme::drawHomeScreen(GfxRenderer& renderer, Rect content, const std:
     // Page up/down arrows on the right when the list spans multiple pages
     // (mirrors the shared drawList indicator).
     if (totalPages > 1 && BoardConfig::isPicco()) {
-      PiccoTapPager::draw(renderer, Rect{P, barTop - pagerHeight, W - 2 * P, pagerHeight});
+      TapPager::draw(renderer, Rect{P, barTop - pagerHeight, W - 2 * P, pagerHeight});
     } else if (totalPages > 1) {
       constexpr int arrowSize = 6;
       const int centerX = cardX + cardW - 4;
@@ -1286,7 +1286,7 @@ HomeHitLayout AuroraTheme::homeHitLayout(const GfxRenderer& renderer) const {
   hit.barTop = contentH - kBottomBarHeight;
   hit.cardStride = kCardHeight + kCardGap;
   hit.cardHeight = kCardHeight;
-  const int pagerHeight = BoardConfig::isPicco() ? PiccoTapPager::HEIGHT : 0;
+  const int pagerHeight = BoardConfig::isPicco() ? TapPager::HEIGHT : 0;
   const int listHeight = std::max(0, hit.barTop - hit.listTop - pagerHeight);
   hit.pageItems = hit.cardStride > 0 ? std::max(1, (listHeight + kCardGap) / hit.cardStride) : 0;
   if (SETTINGS.homeLibraryStyle == CrossPointSettings::HOME_LIBRARY_CAROUSEL) {
